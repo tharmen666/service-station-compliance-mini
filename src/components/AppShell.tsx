@@ -22,10 +22,12 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
+import { useGovernance } from "@/lib/governance/governance-store";
 import { LANGS, translate, type TKey } from "@/lib/i18n";
 import { CURRENCY_BY_COUNTRY, REGULATORY_DISCLAIMER, REGULATORY_REGIONS } from "@/lib/statutory";
 import type { Country, Lang } from "@/lib/types";
 import { FOOTER_TEXT } from "./ui";
+import { NellySafetyHelmetAvatar } from "./governance/NellySafetyHelmetAvatar";
 import DemoModal, { DemoButton } from "./DemoVideo";
 
 const NAV: { href: string; key: TKey; icon: typeof LayoutDashboard }[] = [
@@ -38,6 +40,7 @@ const NAV: { href: string; key: TKey; icon: typeof LayoutDashboard }[] = [
   { href: "/training", key: "navTraining", icon: GraduationCap },
   { href: "/training-3d", key: "navTraining3d", icon: Box },
   { href: "/connectors", key: "navConnectors", icon: Cable },
+  { href: "/governance", key: "navGovernance", icon: ShieldCheck },
   { href: "/ledger", key: "navLedger", icon: ScrollText },
   { href: "/settings", key: "navSettings", icon: Settings },
 ];
@@ -45,6 +48,8 @@ const NAV: { href: string; key: TKey; icon: typeof LayoutDashboard }[] = [
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { state, mutate, switchSite, updateActiveSiteProfile, loaded, storageOk } = useStore();
+  const { state: govState } = useGovernance();
+  const activeEscCount = govState.escalations.filter((e) => e.status !== "RESOLVED").length;
   const lang = state.settings.lang;
   const tr = (k: TKey) => translate(lang, k);
   const [online, setOnline] = useState(true);
@@ -105,6 +110,37 @@ export default function AppShell({ children }: { children: ReactNode }) {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={tr("langLabel")}>
+              <Link
+                href="/training"
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-extrabold transition-colors sm:px-3 ${
+                  pathname === "/training"
+                    ? "border-amber-400 bg-amber-500 text-slate-950"
+                    : "border-amber-500/40 bg-amber-950/40 text-amber-200 hover:border-amber-400"
+                }`}
+                title="Open Statutory Training & Gated LMS Hub (/training)"
+              >
+                <GraduationCap size={16} aria-hidden="true" />
+                <span className="hidden sm:inline">Training &amp; LMS</span>
+                <span className="sm:hidden">LMS</span>
+              </Link>
+              <Link
+                href={pathname === "/governance" ? "/" : "/governance"}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-extrabold transition-colors sm:px-3 ${
+                  pathname === "/governance"
+                    ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                    : "border-sky-500/40 bg-sky-950/60 text-sky-200 hover:border-sky-400"
+                }`}
+                title="Open Governance & Demonstrable Assurance Console"
+              >
+                <NellySafetyHelmetAvatar size="sm" />
+                <span className="hidden sm:inline">Governance &amp; Assurance</span>
+                <span className="sm:hidden">G.E.A.R.</span>
+                {activeEscCount > 0 ? (
+                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-black text-slate-950">
+                    {activeEscCount}
+                  </span>
+                ) : null}
+              </Link>
               <DemoButton compact />
               <select
                 aria-label={tr("langLabel")}
@@ -198,7 +234,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                       aria-hidden="true"
                       className={`shrink-0 ${active ? "text-slate-950" : "text-slate-300"}`}
                     />
-                    {tr(item.key)}
+                    {item.href === "/training" && lang.startsWith("en") ? "Training & LMS" : tr(item.key)}
                   </Link>
                 </li>
               );

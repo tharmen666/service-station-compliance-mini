@@ -42,6 +42,7 @@ function normalizeLang(raw: unknown): Lang {
     raw === "en-GH" ||
     raw === "en-ZA" ||
     raw === "zu" ||
+    raw === "st" ||
     raw === "af" ||
     raw === "rw"
   ) {

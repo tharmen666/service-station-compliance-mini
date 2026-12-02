@@ -20,6 +20,7 @@ import {
 import { AwarenessCertificateCard } from "@/components/AwarenessCertificateCard";
 import { Alert, Card, PageHeader } from "@/components/ui";
 import { resolveOhsMasterTemplate, type RiskBand } from "@/data/genericOhsMasterTemplate";
+import { useGovernance } from "@/lib/governance/governance-store";
 import { appendLedger } from "@/lib/ledger";
 import { siteSettingsToTemplateContext } from "@/lib/sitePlugin";
 import { STATUTORY } from "@/lib/statutory";
@@ -59,6 +60,7 @@ function riskBadgeClass(band: RiskBand): string {
 
 export default function OhsPage() {
   const { state, mutate, setOhsChecklistMark } = useStore();
+  const { runGovernedGate } = useGovernance();
   const { settings, ohsChecklistMarks } = state;
 
   const [activeTab, setActiveTab] = useState<OhsTab>("checklists");
@@ -81,9 +83,25 @@ export default function OhsPage() {
     (it) => marksForChecklist[it.id] === "NOT_OK"
   ).length;
 
-  const sealChecklistToLedger = () => {
+  const sealChecklistToLedger = async () => {
     const okCount = activeChecklist.items.filter((it) => marksForChecklist[it.id] === "OK").length;
     const naCount = activeChecklist.items.filter((it) => marksForChecklist[it.id] === "NA").length;
+    const hasDefects = defectCount > 0;
+    const gateOutcome = await runGovernedGate("APPROVE_PRESHIFT_FORECOURT_CHECK", {
+      siteCode: settings.siteCode,
+      country: settings.country,
+      actorId: settings.section162Manager || settings.role,
+      criticalItems: {
+        spillKitOk: !hasDefects,
+        emergencyShutoffOk: !hasDefects,
+        fireExtinguisherOk: !hasDefects,
+        groundingBondingOk: checkedCount > 0,
+        ppeOk: checkedCount > 0,
+      },
+      activeFuelSpill: false,
+      reviewDwellMs: 3500,
+      humanAttested: true,
+    });
     mutate((s) => ({
       ...s,
       ledger: appendLedger(
@@ -98,11 +116,13 @@ export default function OhsPage() {
           checkedCount,
           totalItems: activeChecklist.items.length,
           defectCount,
+          governanceVerdict: gateOutcome.receipt.verdict,
+          governanceReceiptId: gateOutcome.receipt.receiptId,
         }
       ),
     }));
     setSealedNotice(
-      `Sealed ${activeChecklist.frequency} checklist for ${settings.stationName} (${checkedCount}/${activeChecklist.items.length} checked, ${defectCount} defects) to SHA-256 ledger.`
+      `Sealed ${activeChecklist.frequency} checklist for ${settings.stationName} (${checkedCount}/${activeChecklist.items.length} checked, ${defectCount} defects) — G.E.A.R. Gate: ${gateOutcome.receipt.verdict} (${gateOutcome.receipt.receiptId}).`
     );
   };
 

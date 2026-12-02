@@ -1,4 +1,4 @@
-export type Lang = "en-KE" | "sw" | "en-GH" | "en-ZA" | "zu" | "af" | "rw";
+export type Lang = "en-KE" | "sw" | "en-GH" | "en-ZA" | "zu" | "st" | "af" | "rw";
 export type Role = "Attendant" | "Supervisor" | "Station Manager";
 export type Currency = "KES" | "TZS" | "GHS" | "ZAR" | "UGX" | "RWF";
 export type Country = "Kenya" | "Tanzania" | "Ghana" | "South Africa" | "Uganda" | "Rwanda";

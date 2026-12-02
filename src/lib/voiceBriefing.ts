@@ -2,13 +2,14 @@ import type { ShiftRecon } from "./calc";
 import type { Lang } from "./types";
 
 const LOCALE_PREFERENCE: Record<Lang, string[]> = {
-  "en-KE": ["en-KE", "en-TZ", "en-GB", "en-ZA", "en-US", "en"],
-  sw: ["sw-KE", "sw-TZ", "sw", "en-KE", "en-GB", "en"],
-  "en-GH": ["en-GH", "en-NG", "en-GB", "en-US", "en"],
-  "en-ZA": ["en-ZA", "en-GB", "en-US", "en"],
-  zu: ["zu-ZA", "zu", "en-ZA", "en-GB", "en"],
-  af: ["af-ZA", "af", "en-ZA", "en-GB", "en"],
-  rw: ["rw-RW", "rw", "en-KE", "en-GB", "en"],
+  "en-KE": ["en-KE", "en-TZ", "en-UG", "en-ZA", "en-NG", "en-GH", "en"],
+  sw: ["sw-KE", "sw-TZ", "sw-UG", "sw", "en-KE", "en-TZ", "en"],
+  "en-GH": ["en-GH", "en-NG", "en-KE", "en-ZA", "en"],
+  "en-ZA": ["en-ZA", "en-KE", "en-NG", "en"],
+  zu: ["zu-ZA", "zu", "en-ZA", "en"],
+  st: ["st-ZA", "st", "zu-ZA", "en-ZA", "en"],
+  af: ["af-ZA", "af", "en-ZA", "en"],
+  rw: ["rw-RW", "rw", "sw-KE", "en-KE", "en"],
 };
 
 export function pickBestVoice(
@@ -78,6 +79,16 @@ export function buildShiftBriefingScript({
       ? " Isinyathelo esilandelayo: khetha imbangela eyinhloko bese ufaka igama ne-ID yesuphavayiza."
       : " Isinyathelo esilandelayo: qinisekisa imali bese usayina ishifu nge-SHA-256.";
     return `${stationName}. Indlela yokulinganisa: ${recon.gaugingMode}. Uphethiloli othengisiwe: amalitha ayi-${Math.round(totalDispensed)}. ${statusLine}${breachSummary ? ` ${breachSummary}.` : ""}${actionLine}`;
+  }
+
+  if (lang === "st") {
+    const statusLine = recon.locked
+      ? `Tlhokomeliso: Shifte ${shiftId} e notletsoe. Ho na le litlhokomeliso tse ${breached.length} tse hlokang phuputso.`
+      : `Shifte ${shiftId} e maemong a sireletsehileng.`;
+    const actionLine = recon.locked
+      ? " Kgato e latelang: khetha sesosa sa mantlha mme o kenye lebitso le ID ya mookamedi pele o tekena."
+      : " Kgato e latelang: netefatsa chelete mme o tekene shifte ka SHA-256.";
+    return `${stationName}. Mokhoa wa tekanyo: ${recon.gaugingMode}. Peterole e rekisitsoeng: lilitara tse ${Math.round(totalDispensed)}. ${statusLine}${breachSummary ? ` ${breachSummary}.` : ""}${actionLine}`;
   }
 
   if (lang === "af") {

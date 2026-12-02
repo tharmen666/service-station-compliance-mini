@@ -1,8 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Award, CheckCircle2, Download, Printer } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Award, CheckCircle2, Clock, Download, Lock, Printer, ShieldCheck } from "lucide-react";
 import { resolveOhsMasterTemplate } from "@/data/genericOhsMasterTemplate";
+import type { GovernedGateOutcome } from "@/lib/governance/governance-store";
+import { useGovernance } from "@/lib/governance/governance-store";
 import { sha256Hex } from "@/lib/sha256";
 import { siteSettingsToTemplateContext } from "@/lib/sitePlugin";
 import { STATUTORY } from "@/lib/statutory";
@@ -17,16 +19,62 @@ function escapeHtml(text: string): string {
     .replaceAll("'", "&#39;");
 }
 
+const QUIZ_QUESTIONS = [
+  {
+    id: "q1",
+    prompt: "1. Before offloading a fuel tanker (SANS 10089-3), what must be verified first?",
+    options: [
+      "Tank ullage capacity, bonding/grounding clamp, and spill kit readiness",
+      "Customer loyalty card terminal connection",
+    ],
+    correctIdx: 0,
+  },
+  {
+    id: "q2",
+    prompt: "2. What action is mandatory during an active forecourt hydrocarbon spill (OHSA Sec 8)?",
+    options: [
+      "Continue dispensing slowly until the shift ends",
+      "Hit Emergency Shutoff (E-Stop), isolate ignition sources, and deploy spill kit",
+    ],
+    correctIdx: 1,
+  },
+  {
+    id: "q3",
+    prompt: "3. Which statutory standard governs safe fuel storage & fire protection on forecourts?",
+    options: ["SANS 10089-1 / 10089-3 & SANS 10087-1 / SANS 10049", "Retail Food Price Control Notice"],
+    correctIdx: 0,
+  },
+] as const;
+
 export function AwarenessCertificateCard({
   moduleTitle = "Forecourt Safety, Wetstock & OHS Rollout Awareness",
 }: {
   moduleTitle?: string;
 }) {
   const { state } = useStore();
+  const { runGovernedGate } = useGovernance();
   const { settings, completedDrills, trainingSignoffs } = state;
 
   const [traineeName, setTraineeName] = useState("Forecourt Attendant / Staff Member");
   const [employeeId, setEmployeeId] = useState("STAFF-001");
+  const [quizStartedAt, setQuizStartedAt] = useState<number>(() => Date.now());
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [verifierName, setVerifierName] = useState(settings.section162Manager || "");
+  const [verifierId, setVerifierId] = useState("SUP-042");
+  const [verifierAttested, setVerifierAttested] = useState(false);
+  const [gateOutcome, setGateOutcome] = useState<GovernedGateOutcome | null>(null);
+  const [gateChecked, setGateChecked] = useState(false);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const elapsedQuizSec = Math.max(0, Math.floor((nowMs - quizStartedAt) / 1000));
+  const correctCount = QUIZ_QUESTIONS.filter((q) => answers[q.id] === q.correctIdx).length;
+  const quizScorePct = Math.round((correctCount / QUIZ_QUESTIONS.length) * 100);
+  const certUnlocked = Boolean(gateOutcome?.gateResult.allowed);
 
   const hydrated = useMemo(
     () => resolveOhsMasterTemplate(siteSettingsToTemplateContext(settings)),
@@ -47,7 +95,29 @@ export function AwarenessCertificateCard({
     `${settings.siteCode}|${settings.stationName}|${settings.section162Manager}|${cleanTrainee}|${cleanEmpId}|${moduleTitle}`
   ).slice(0, 16).toUpperCase();
 
-  const downloadHtmlCertificate = () => {
+  const verifyCertificateGate = async (): Promise<boolean> => {
+    const outcome = await runGovernedGate("ISSUE_TRAINING_CERTIFICATE", {
+      actorId: verifierId.trim() || "UNVERIFIED-ISSUER",
+      traineeName: cleanTrainee,
+      employeeId: cleanEmpId,
+      quizScorePct,
+      passThresholdPct: 80,
+      activeQuizDurationSec: elapsedQuizSec,
+      minQuizDurationSec: 60,
+      humanVerifierAttested: verifierAttested,
+      verifierName: verifierName.trim(),
+      verifierId: verifierId.trim(),
+      reviewDwellMs: nowMs - quizStartedAt,
+      humanAttested: verifierAttested,
+    });
+    setGateOutcome(outcome);
+    setGateChecked(true);
+    return outcome.gateResult.allowed;
+  };
+
+  const downloadHtmlCertificate = async () => {
+    const ok = certUnlocked ? true : await verifyCertificateGate();
+    if (!ok) return;
     const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -201,14 +271,142 @@ export function AwarenessCertificateCard({
         <p className="mt-2 text-[11px] text-slate-400">{cert.footerNote}</p>
       </div>
 
+      {/* G.E.A.R. Hard Certificate Gate (Quiz + 60s Timer + Human Supervisor Attestation) */}
+      <div className="mt-4 space-y-3 rounded-2xl border border-sky-500/40 bg-slate-950/90 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wide text-sky-300">
+            <Lock size={14} aria-hidden="true" />
+            G.E.A.R. Hard Certificate Gate (OHSA 85/1993 · Reg R638 · SANS 10049)
+          </p>
+          <span
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-black ${
+              elapsedQuizSec >= 60
+                ? "border-emerald-500/50 bg-emerald-950/60 text-emerald-300"
+                : "border-amber-500/50 bg-amber-950/60 text-amber-300"
+            }`}
+          >
+            <Clock size={12} aria-hidden="true" />
+            Quiz Timer: {elapsedQuizSec}s / 60s
+          </span>
+        </div>
+
+        <div className="space-y-2">
+          {QUIZ_QUESTIONS.map((q) => (
+            <div key={q.id} className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
+              <p className="text-xs font-bold text-slate-100">{q.prompt}</p>
+              <div className="mt-1.5 space-y-1">
+                {q.options.map((opt, idx) => (
+                  <label key={idx} className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="radio"
+                      name={`cert-${q.id}`}
+                      checked={answers[q.id] === idx}
+                      onChange={() => setAnswers((prev) => ({ ...prev, [q.id]: idx }))}
+                      className="h-4 w-4 min-h-0 accent-amber-400"
+                    />
+                    <span>{opt}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="block">
+            <span className="label text-xs">Supervisor / Verifier Full Name</span>
+            <input
+              className="field text-xs"
+              value={verifierName}
+              onChange={(e) => setVerifierName(e.target.value)}
+              placeholder="Section 16.2 / Supervisor Name"
+            />
+          </label>
+          <label className="block">
+            <span className="label text-xs">Supervisor Badge / ID</span>
+            <input
+              className="field font-mono text-xs"
+              value={verifierId}
+              onChange={(e) => setVerifierId(e.target.value)}
+              placeholder="e.g. SUP-042"
+            />
+          </label>
+        </div>
+
+        <label className="flex items-start gap-2 rounded-xl border border-slate-800 bg-slate-900/70 p-2 text-xs text-slate-200 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={verifierAttested}
+            onChange={(e) => setVerifierAttested(e.target.checked)}
+            className="mt-0.5 h-4 w-4 min-h-0 accent-emerald-500"
+          />
+          <span>
+            Human Supervisor Attestation: I verify {cleanTrainee} completed forecourt awareness
+            assessment independently (Quiz score: {quizScorePct}% · min 80% &amp; 60s timer).
+          </span>
+        </label>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => void verifyCertificateGate()}
+            className="btn min-h-[42px] text-xs"
+          >
+            <ShieldCheck size={16} aria-hidden="true" />
+            Evaluate G.E.A.R. Certificate Gate ({quizScorePct}%)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setQuizStartedAt(Date.now());
+              setGateChecked(false);
+              setGateOutcome(null);
+            }}
+            className="btn-ghost min-h-[42px] px-3 py-1 text-xs"
+          >
+            Restart 60s Timer
+          </button>
+        </div>
+
+        {gateChecked && gateOutcome ? (
+          <div
+            className={`rounded-xl border p-2.5 text-xs ${
+              gateOutcome.gateResult.allowed
+                ? "border-emerald-500/50 bg-emerald-950/60 text-emerald-200"
+                : "border-red-500/50 bg-red-950/60 text-red-100"
+            }`}
+          >
+            <p className="font-mono font-black">
+              {gateOutcome.receipt.verdict} · {gateOutcome.receipt.receiptId}
+            </p>
+            <p className="mt-0.5">{gateOutcome.receipt.summary}</p>
+            {!gateOutcome.gateResult.allowed ? (
+              <p className="mt-1 font-semibold text-amber-200">
+                Required to unblock: {gateOutcome.gateResult.mandatoryCorrectiveAction}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <p className="text-[11px] text-slate-400">
+          POPIA / GDPR Data Minimisation: Certificate hashes seal role/badge ID only; no biometric or
+          unconsented PII is retained.
+        </p>
+      </div>
+
       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <button type="button" className="btn-accent text-sm" onClick={downloadHtmlCertificate}>
+        <button
+          type="button"
+          className="btn-accent text-sm"
+          onClick={() => void downloadHtmlCertificate()}
+        >
           <Download size={16} aria-hidden="true" />
-          Download Certificate (.HTML)
+          {certUnlocked ? "Download Verified Certificate (.HTML)" : "Verify Gate & Download (.HTML)"}
         </button>
         <button
           type="button"
           className="btn-ghost text-sm"
+          disabled={!certUnlocked}
           onClick={() => window.print()}
         >
           <Printer size={16} aria-hidden="true" />

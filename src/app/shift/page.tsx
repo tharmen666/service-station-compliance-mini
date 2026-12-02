@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
   Cable,
@@ -14,6 +14,8 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
+import { useGovernance } from "@/lib/governance/governance-store";
+import { MIN_REVIEW_DWELL_MS } from "@/lib/governance/human-vigilance";
 import { computeShiftRecon, litresFromCm } from "@/lib/calc";
 import { appendLedger } from "@/lib/ledger";
 import { sha256Hex } from "@/lib/sha256";
@@ -71,6 +73,7 @@ const GAUGING_MODES: {
 
 export default function ShiftPage() {
   const { state, mutate } = useStore();
+  const { runGovernedGate } = useGovernance();
   const { t } = useT();
   const { tanks, shifts, settings, nozzles, dips } = state;
   const role = settings.role;
@@ -177,7 +180,43 @@ export default function ShiftPage() {
     }));
   };
 
-  const closeShift = (name: string, supervisorId: string, signRole: Role) => {
+  const closeShift = async (
+    name: string,
+    supervisorId: string,
+    signRole: Role,
+    dwellMs: number,
+    attested: boolean
+  ): Promise<{ ok: boolean; message?: string }> => {
+    const worstVariancePct = recon.tanks.reduce((max, r) => {
+      if (r.varianceL === null || r.theoreticalL <= 0) return max;
+      return Math.max(max, Math.abs((r.varianceL / r.theoreticalL) * 100));
+    }, 0);
+
+    const outcome = await runGovernedGate("CLEAR_WETSTOCK_VARIANCE", {
+      siteCode: settings.siteCode,
+      country: settings.country,
+      actorId: supervisorId,
+      shiftId: current.id,
+      variancePct: worstVariancePct,
+      statutoryThresholdPct: settings.volumetricTolPct,
+      documentedInvestigation: Boolean(current.investigation),
+      rootCause: current.investigation?.cause,
+      investigationNote: current.investigation?.note,
+      supervisorAttested: attested,
+      supervisorId,
+      reviewDwellMs: dwellMs,
+      humanAttested: attested,
+    });
+
+    if (!outcome.gateResult.allowed) {
+      return {
+        ok: false,
+        message: `${outcome.receipt.verdict} (${outcome.receipt.receiptId}): ${outcome.gateResult.blockingReasons.join(
+          " "
+        )}`,
+      };
+    }
+
     const ts = new Date().toISOString();
     const signOffHash = sha256Hex(
       JSON.stringify({
@@ -228,11 +267,13 @@ export default function ShiftPage() {
           shiftId: current.id,
           supervisorId,
           signOffHash,
+          governanceReceiptId: outcome.receipt.receiptId,
           recon,
           investigation: current.investigation,
         }
       ),
     }));
+    return { ok: true };
   };
 
   return (
@@ -1111,7 +1152,13 @@ function SignOffForm({
   enabled: boolean;
   role: Role;
   reason: string;
-  onSign: (name: string, supervisorId: string, role: Role) => void;
+  onSign: (
+    name: string,
+    supervisorId: string,
+    role: Role,
+    dwellMs: number,
+    attested: boolean
+  ) => Promise<{ ok: boolean; message?: string }>;
   label: string;
   nameLabel: string;
   idLabel: string;
@@ -1120,8 +1167,29 @@ function SignOffForm({
 }) {
   const [name, setName] = useState("");
   const [supervisorId, setSupervisorId] = useState("");
+  const [attested, setAttested] = useState(false);
+  const [reviewStartedAt] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [gateBlockMsg, setGateBlockMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const dwellMs = Math.max(0, nowMs - reviewStartedAt);
+  const dwellReady = dwellMs >= MIN_REVIEW_DWELL_MS;
   const allowed = SIGN_ROLES.includes(role);
-  const ready = enabled && allowed && name.trim() !== "" && supervisorId.trim() !== "";
+  const ready = enabled && allowed && name.trim() !== "" && supervisorId.trim() !== "" && attested;
+
+  const submit = async () => {
+    setGateBlockMsg(null);
+    const res = await onSign(name.trim(), supervisorId.trim(), role, dwellMs, attested);
+    if (!res.ok && res.message) {
+      setGateBlockMsg(res.message);
+    }
+  };
+
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1144,13 +1212,27 @@ function SignOffForm({
           />
         </label>
       </div>
+      <label className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs text-slate-200 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={attested}
+          onChange={(e) => setAttested(e.target.checked)}
+          className="mt-0.5 h-5 w-5 min-h-0 accent-amber-400"
+        />
+        <span>
+          Human Vigilance Attestation (G.E.A.R. Anti-Rubber-Stamp Gate · Dwell{" "}
+          {(dwellMs / 1000).toFixed(1)}s / 3.0s {dwellReady ? "OK" : "wait"}): I personally verified
+          physical dipstick, ATG, and cash-up reconciliation figures.
+        </span>
+      </label>
       {!allowed ? <Alert tone="danger">{roleGateText}</Alert> : null}
       {reason ? <Alert tone="danger">{reason}</Alert> : null}
+      {gateBlockMsg ? <Alert tone="danger">{gateBlockMsg}</Alert> : null}
       <button
         type="button"
         className="btn-accent w-full"
         disabled={!ready}
-        onClick={() => onSign(name.trim(), supervisorId.trim(), role)}
+        onClick={() => void submit()}
       >
         <CheckCircle2 size={20} aria-hidden="true" />
         {label} ({signLabel})

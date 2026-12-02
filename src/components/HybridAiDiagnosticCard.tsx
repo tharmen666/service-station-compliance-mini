@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Cloud, Cpu, Loader2, ShieldCheck, Sparkles } from "lucide-react";
+import { NellySafetyHelmetAvatar } from "@/components/governance/NellySafetyHelmetAvatar";
 import { Card } from "@/components/ui";
 import {
   generateHybridWetstockDiagnostic,
@@ -92,12 +93,25 @@ export function HybridAiDiagnosticCard({
         {result ? (
           <div className="space-y-2 rounded-xl border border-slate-700 bg-slate-950/80 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide ${badgeStyle}`}
-              >
-                <BadgeIcon size={14} aria-hidden="true" />
-                {result.badgeLabel}
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <NellySafetyHelmetAvatar size="sm" />
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide ${badgeStyle}`}
+                >
+                  <BadgeIcon size={14} aria-hidden="true" />
+                  {result.badgeLabel}
+                </span>
+                <span
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-950/50 px-2.5 py-1 font-mono text-[11px] font-black text-amber-200"
+                  title={result.authority.rationale}
+                >
+                  {result.authority.badgeLabel} (signoff=false)
+                </span>
+                <span className="inline-flex items-center rounded-lg border border-sky-500/40 bg-sky-950/50 px-2 py-1 font-mono text-[10px] font-bold text-sky-200">
+                  {result.authority.standardsCrosswalk.iso45001Clause} ·{" "}
+                  {result.authority.standardsCrosswalk.iso42001Control}
+                </span>
+              </div>
               <span className="text-xs text-muted">
                 {new Date(result.generatedAt).toLocaleTimeString()}
               </span>
@@ -107,7 +121,10 @@ export function HybridAiDiagnosticCard({
               {result.summary}
             </div>
 
-            <p className="border-t border-slate-800 pt-2 text-xs text-muted">{result.modelNote}</p>
+            <p className="border-t border-slate-800 pt-2 text-xs text-slate-300">
+              <strong>Decision Authority Guardrail:</strong> {result.authority.rationale}
+            </p>
+            <p className="text-xs text-muted">{result.modelNote}</p>
           </div>
         ) : null}
       </div>

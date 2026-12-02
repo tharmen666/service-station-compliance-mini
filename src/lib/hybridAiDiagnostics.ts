@@ -8,6 +8,11 @@ import {
   InferenceSource,
 } from "firebase/ai";
 import type { ShiftRecon } from "./calc";
+import {
+  assertAiCannotExecuteSignoff,
+  tagDecisionAuthority,
+  type DecisionAuthorityTag,
+} from "./governance/decision-authority";
 import type { Tank } from "./types";
 
 export type HybridExecutionPath = "ON_DEVICE" | "CLOUD_FIREBASE_AI" | "OFFLINE_FALLBACK";
@@ -32,6 +37,7 @@ export interface HybridDiagnosticResult {
   summary: string;
   modelNote: string;
   generatedAt: string;
+  authority: DecisionAuthorityTag;
 }
 
 const CLOUD_MODEL_NAME = "gemini-2.5-flash";
@@ -176,12 +182,16 @@ export function buildOfflineDeterministicDiagnostic(
     bullets.push("• Next step: Supervisor or Station Manager can sign off and seal the ledger entry.");
   }
 
+  const authority = tagDecisionAuthority("AI_ADVISORY_ONLY", "Hybrid Wetstock Brief");
+  assertAiCannotExecuteSignoff(authority);
+
   return {
     path: "OFFLINE_FALLBACK",
     badgeLabel: "Offline Deterministic Fallback",
     summary: bullets.join("\n"),
     modelNote: reasonNote,
     generatedAt: new Date().toISOString(),
+    authority,
   };
 }
 
@@ -220,6 +230,12 @@ export async function generateHybridWetstockDiagnostic(
     }
 
     const isOnDevice = result.response.inferenceSource === InferenceSource.ON_DEVICE;
+    const authority = tagDecisionAuthority(
+      "AI_ADVISORY_ONLY",
+      isOnDevice ? "On-Device Gemini Nano" : "Cloud Gemini 2.5 Flash"
+    );
+    assertAiCannotExecuteSignoff(authority);
+
     return {
       path: isOnDevice ? "ON_DEVICE" : "CLOUD_FIREBASE_AI",
       badgeLabel: isOnDevice ? "On-Device AI" : "Cloud Gemini via Firebase AI",
@@ -228,6 +244,7 @@ export async function generateHybridWetstockDiagnostic(
         ? "Chrome built-in Gemini Nano via Firebase AI Logic (PREFER_ON_DEVICE)"
         : `${CLOUD_MODEL_NAME} via Firebase AI Logic (PREFER_ON_DEVICE cloud fallback)`,
       generatedAt: new Date().toISOString(),
+      authority,
     };
   } catch {
     return buildOfflineDeterministicDiagnostic(

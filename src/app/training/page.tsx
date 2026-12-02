@@ -6,7 +6,7 @@ import { Box, ChevronLeft, ChevronRight, ClipboardCheck } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { SLIDES, tr } from "@/lib/content";
 import { appendLedger } from "@/lib/ledger";
-import { AwarenessCertificateCard } from "@/components/AwarenessCertificateCard";
+import { GovernanceTrainingSuite } from "@/components/training/GovernanceTrainingSuite";
 import { Alert, PageHeader, useT } from "@/components/ui";
 
 export default function TrainingPage() {
@@ -34,6 +34,13 @@ export default function TrainingPage() {
   return (
     <div className="space-y-4">
       <PageHeader title={t("trainingTitle")} sub={t("trainingSub")} />
+
+      <GovernanceTrainingSuite />
+
+      <div className="border-t border-slate-800 pt-4 space-y-4">
+        <p className="font-mono text-xs font-black uppercase tracking-wider text-amber-400">
+          Rollout Deck &amp; 3D Forecourt Practice Lab
+        </p>
 
       <section
         className="card min-h-[320px] border-slate-700 bg-slate-900"
@@ -115,8 +122,7 @@ export default function TrainingPage() {
         <Box size={20} aria-hidden="true" className="text-amber-400" />
         Launch Interactive 3D Forecourt Staff Training Lab
       </Link>
-
-      <AwarenessCertificateCard moduleTitle="Forecourt Wetstock & OHS Rollout Awareness" />
+      </div>
     </div>
   );
 }
