@@ -6,7 +6,11 @@ import type { ShiftRecon } from "@/lib/calc";
 import { LANGS } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import type { Lang } from "@/lib/types";
-import { buildShiftBriefingScript, pickBestVoice } from "@/lib/voiceBriefing";
+import {
+  buildShiftBriefingScript,
+  NELLY_MALE_PITCH,
+  pickBestVoice,
+} from "@/lib/voiceBriefing";
 
 interface Props {
   shiftId: string;
@@ -17,7 +21,7 @@ interface Props {
 export function VoiceBriefingBar({ shiftId, stationName, recon }: Props) {
   const { state, mutate } = useStore();
   const lang = state.settings.lang;
-  const rate = state.settings.voiceRate ?? 1.0;
+  const rate = state.settings.voiceRate ?? 0.88;
 
   const [supported, setSupported] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -72,6 +76,7 @@ export function VoiceBriefingBar({ shiftId, stationName, recon }: Props) {
       utter.lang = lang;
     }
     utter.rate = rate;
+    utter.pitch = NELLY_MALE_PITCH;
     utter.onend = () => setSpeaking(false);
     utter.onerror = () => setSpeaking(false);
     setSpeaking(true);
@@ -109,6 +114,7 @@ export function VoiceBriefingBar({ shiftId, stationName, recon }: Props) {
               onChange={(e) => setRate(Number(e.target.value))}
             >
               <option value={0.85}>0.85x (Clear)</option>
+              <option value={0.88}>0.88x (Natural Male)</option>
               <option value={1}>1.0x (Standard)</option>
               <option value={1.15}>1.15x (Fast)</option>
             </select>

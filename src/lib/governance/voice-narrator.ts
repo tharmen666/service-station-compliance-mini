@@ -7,6 +7,7 @@
  */
 
 import type { Lang } from "../types";
+import { NELLY_MALE_PITCH, selectNellyMaleVoice } from "../voiceBriefing";
 import type { GovernanceCountryCode } from "./standards-authority";
 
 export const DEFAULT_EXECUTIVE_RATE = 0.88;
@@ -112,50 +113,6 @@ export function resolveCountryAccentLocale(
   return COUNTRY_ACCENT_PROFILES[countryCode].defaultEnglishLocale;
 }
 
-export function isRoboticDesktopVoice(v: SpeechSynthesisVoice): boolean {
-  const name = v.name.toLowerCase();
-  if (/natural|online|neural/.test(name)) return false;
-  return /\bmicrosoft\s+(david|zira|mark|george|hazel|susan|richard|linda|james)\b|espeak/i.test(
-    name
-  );
-}
-
-function isNaturalOnlineVoice(v: SpeechSynthesisVoice): boolean {
-  const name = v.name.toLowerCase();
-  return (
-    /natural|online|neural/.test(name) ||
-    /\b(leah|luke|ayanda|asilia|chilemba|wanjiku|rafiki|rehema|thando|adri|abeo|sonia|libby|aria|jenny|ava|emma)\b/.test(
-      name
-    )
-  );
-}
-
-function isUkRobotVoice(v: SpeechSynthesisVoice): boolean {
-  const tag = v.lang.toLowerCase();
-  const name = v.name.toLowerCase();
-  if (name.includes("google uk english")) return true;
-  if (tag === "en-gb" && !isNaturalOnlineVoice(v)) return true;
-  return false;
-}
-
-function scoreVoiceQuality(v: SpeechSynthesisVoice): number {
-  const name = v.name.toLowerCase();
-  let score = 0;
-  if (isNaturalOnlineVoice(v)) score += 100;
-  if (/online \(natural\)|neural/.test(name)) score += 40;
-  if (/\b(ayanda|leah|wanjiku|asilia|abeo|rehema|thando|adri|sonia|libby|aria|jenny|ava|emma)\b/.test(name)) {
-    score += 20;
-  }
-  if (/google/i.test(name) && !isUkRobotVoice(v)) score += 15;
-  if (isUkRobotVoice(v)) score -= 60;
-  if (isRoboticDesktopVoice(v)) score -= 120;
-  return score;
-}
-
-function pickBestInPool(pool: SpeechSynthesisVoice[]): SpeechSynthesisVoice {
-  return [...pool].sort((a, b) => scoreVoiceQuality(b) - scoreVoiceQuality(a))[0];
-}
-
 export interface VoiceMatchResult {
   voice: SpeechSynthesisVoice | null;
   resolvedLocale: string;
@@ -163,102 +120,29 @@ export interface VoiceMatchResult {
   matchQuality: "EXACT" | "AFRICAN_REGIONAL" | "NEUTRAL_FALLBACK";
 }
 
+function inferLangFromLocale(targetLocale: string, countryCode: GovernanceCountryCode): Lang {
+  const lower = targetLocale.toLowerCase();
+  if (lower.startsWith("zu")) return "zu";
+  if (lower.startsWith("st")) return "st";
+  if (lower.startsWith("af")) return "af";
+  if (lower.startsWith("sw")) return "sw";
+  if (countryCode === "ZA") return "en-ZA";
+  if (countryCode === "GH") return "en-GH";
+  return "en-KE";
+}
+
 export function selectCountryAuthenticVoice(
   targetLocale: string,
   voices: SpeechSynthesisVoice[],
   countryCode: GovernanceCountryCode = "ZA"
 ): VoiceMatchResult {
-  if (!voices.length) {
-    return {
-      voice: null,
-      resolvedLocale: targetLocale,
-      voiceName: `${targetLocale} (Browser Synthesis Pending)`,
-      matchQuality: "NEUTRAL_FALLBACK",
-    };
-  }
-
-  const targetLower = targetLocale.toLowerCase();
-  const nonRobotPool = voices.filter((v) => !isRoboticDesktopVoice(v) && !isUkRobotVoice(v));
-  const preferredPool = nonRobotPool.length > 0 ? nonRobotPool : voices;
-
-  // 1. Exact regional locale match (preferring Natural/Online voices)
-  const exactPool = preferredPool.filter((v) => v.lang.toLowerCase() === targetLower);
-  if (exactPool.length > 0) {
-    const v = pickBestInPool(exactPool);
-    return {
-      voice: v,
-      resolvedLocale: v.lang,
-      voiceName: `${v.name} (${v.lang})`,
-      matchQuality: "EXACT",
-    };
-  }
-
-  // 2. African regional chain (e.g. en-KE -> en-TZ / en-ZA / sw-KE / en-NG)
-  const regionalOrder = [
-    targetLocale,
-    ...AFRICAN_FALLBACK_CHAIN[countryCode].filter((x) => x.toLowerCase() !== targetLower),
-  ];
-
-  for (const candidate of regionalOrder) {
-    const cLower = candidate.toLowerCase();
-    const exactRegional = preferredPool.filter((v) => v.lang.toLowerCase() === cLower);
-    if (exactRegional.length > 0) {
-      const v = pickBestInPool(exactRegional);
-      return {
-        voice: v,
-        resolvedLocale: v.lang,
-        voiceName: `${v.name} (${v.lang})`,
-        matchQuality: "AFRICAN_REGIONAL",
-      };
-    }
-
-    const prefix = cLower.split("-")[0];
-    if (prefix !== "en") {
-      const prefixRegional = preferredPool.filter((v) => v.lang.toLowerCase().startsWith(prefix));
-      if (prefixRegional.length > 0) {
-        const v = pickBestInPool(prefixRegional);
-        return {
-          voice: v,
-          resolvedLocale: v.lang,
-          voiceName: `${v.name} (${v.lang})`,
-          matchQuality: "AFRICAN_REGIONAL",
-        };
-      }
-    }
-  }
-
-  // 3. Natural / Online / warm English voices (never robotic David/Zira/Mark or Google UK English when alternatives exist)
-  const naturalEnglish = preferredPool.filter(
-    (v) => v.lang.toLowerCase().startsWith("en") && isNaturalOnlineVoice(v)
-  );
-  if (naturalEnglish.length > 0) {
-    const v = pickBestInPool(naturalEnglish);
-    return {
-      voice: v,
-      resolvedLocale: v.lang,
-      voiceName: `${v.name} (${v.lang})`,
-      matchQuality: "NEUTRAL_FALLBACK",
-    };
-  }
-
-  // 4. Clean non-robot neutral English fallback
-  const neutralEnglish = preferredPool.filter((v) => v.lang.toLowerCase().startsWith("en"));
-  if (neutralEnglish.length > 0) {
-    const v = pickBestInPool(neutralEnglish);
-    return {
-      voice: v,
-      resolvedLocale: v.lang,
-      voiceName: `${v.name} (${v.lang})`,
-      matchQuality: "NEUTRAL_FALLBACK",
-    };
-  }
-
-  const bestRemaining = pickBestInPool(voices);
+  const lang = inferLangFromLocale(targetLocale, countryCode);
+  const selected = selectNellyMaleVoice(countryCode, lang, voices);
   return {
-    voice: bestRemaining,
-    resolvedLocale: bestRemaining.lang,
-    voiceName: `${bestRemaining.name} (${bestRemaining.lang})`,
-    matchQuality: "NEUTRAL_FALLBACK",
+    voice: selected.voice,
+    resolvedLocale: selected.resolvedLocale,
+    voiceName: selected.matchedLabel,
+    matchQuality: selected.matchQuality,
   };
 }
 
@@ -452,7 +336,7 @@ export async function speakWithCountryAccent(params: {
       utterance.voice = match.voice;
     }
     utterance.rate = effectiveRate;
-    utterance.pitch = 1.0;
+    utterance.pitch = NELLY_MALE_PITCH;
 
     utterance.onstart = () => {
       if (sessionId !== narrationSessionId) return;

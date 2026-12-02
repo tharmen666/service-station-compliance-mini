@@ -1,5 +1,8 @@
 import type { ShiftRecon } from "./calc";
+import type { GovernanceCountryCode } from "./governance/standards-authority";
 import type { Lang } from "./types";
+
+export const NELLY_MALE_PITCH = 0.96;
 
 const LOCALE_PREFERENCE: Record<Lang, string[]> = {
   "en-KE": ["en-KE", "en-TZ", "en-UG", "en-ZA", "en-NG", "en-GH", "en"],
@@ -12,52 +15,236 @@ const LOCALE_PREFERENCE: Record<Lang, string[]> = {
   rw: ["rw-RW", "rw", "sw-KE", "en-KE", "en"],
 };
 
-function isRoboticSapiVoice(v: SpeechSynthesisVoice): boolean {
-  const n = v.name.toLowerCase();
-  if (/natural|online|neural/.test(n)) return false;
-  return /\bmicrosoft\s+(david|zira|mark|george|hazel|susan)\b|espeak/i.test(n);
+const COUNTRY_DEFAULT_LANG: Record<GovernanceCountryCode, Lang> = {
+  ZA: "en-ZA",
+  KE: "en-KE",
+  TZ: "en-KE",
+  UG: "en-KE",
+  GH: "en-GH",
+};
+
+const COUNTRY_TARGET_LOCALE: Record<GovernanceCountryCode, string> = {
+  ZA: "en-ZA",
+  KE: "en-KE",
+  TZ: "en-TZ",
+  UG: "en-UG",
+  GH: "en-GH",
+};
+
+const COUNTRY_REGIONAL_MALE_HINTS: Record<GovernanceCountryCode, RegExp> = {
+  ZA: /\b(luke|themba|willem)\b/i,
+  KE: /\b(elimu|chilemba|rafiki|luke|abeo)\b/i,
+  TZ: /\b(elimu|chilemba|rafiki|luke|abeo)\b/i,
+  UG: /\b(elimu|chilemba|rafiki|luke|abeo)\b/i,
+  GH: /\b(abeo|luke|elimu|chilemba)\b/i,
+};
+
+const EXCLUDED_FEMALE_NAMES =
+  /\b(ayanda|leah|wanjiku|asilia|ezinne|sonia|libby|maisie|hazel|susan|zira|jenny|aria|michelle|natasha|samantha|victoria|karen|moira|tessa|ava|emma|rehema|thando|adri|female)\b/i;
+
+const WARM_MALE_NEURAL_NAMES =
+  /\b(luke|abeo|elimu|chilemba|rafiki|themba|willem|andrew|brian|guy|steffan|christopher|eric|george|daniel|ryan|liam|mark)\b/i;
+
+export function isExcludedFemaleVoice(v: SpeechSynthesisVoice): boolean {
+  return EXCLUDED_FEMALE_NAMES.test(v.name || "");
 }
 
-function rankNaturalVoice(pool: SpeechSynthesisVoice[]): SpeechSynthesisVoice {
-  return [...pool].sort((a, b) => {
-    const score = (v: SpeechSynthesisVoice) => {
-      let s = 0;
-      if (/natural|online|neural/i.test(v.name)) s += 100;
-      if (/google/i.test(v.name) && !/google uk english/i.test(v.name)) s += 20;
-      if (isRoboticSapiVoice(v)) s -= 120;
-      return s;
+function isNamedMaleVoice(v: SpeechSynthesisVoice): boolean {
+  const n = v.name || "";
+  return /\bmale\b/i.test(n) || WARM_MALE_NEURAL_NAMES.test(n);
+}
+
+function isUkRobotVoice(v: SpeechSynthesisVoice): boolean {
+  const tag = (v.lang || "").toLowerCase();
+  const n = (v.name || "").toLowerCase();
+  if (n.includes("google uk english") && !isNamedMaleVoice(v)) return true;
+  if (tag === "en-gb" && !/natural|online|neural/i.test(n) && !isNamedMaleVoice(v)) return true;
+  return false;
+}
+
+function scoreMaleVoice(
+  v: SpeechSynthesisVoice,
+  countryCode: GovernanceCountryCode
+): number {
+  const n = (v.name || "").toLowerCase();
+  const lang = (v.lang || "").toLowerCase();
+  let score = 0;
+
+  if (COUNTRY_REGIONAL_MALE_HINTS[countryCode].test(n)) score += 220;
+  if (/\bmale\b/i.test(n)) score += 140;
+  if (WARM_MALE_NEURAL_NAMES.test(n)) score += 110;
+  if (/natural|online|neural/i.test(n)) score += 85;
+  if (/-(za|ke|tz|ug|gh|ng)$/.test(lang)) score += 60;
+  if (n.includes("google us english")) score += 45;
+  if (n.includes("microsoft mark")) score += 35;
+  if (isUkRobotVoice(v)) score -= 80;
+  if (isExcludedFemaleVoice(v)) score -= 500;
+  return score;
+}
+
+function pickHighestScoredMale(
+  pool: SpeechSynthesisVoice[],
+  countryCode: GovernanceCountryCode
+): SpeechSynthesisVoice {
+  return [...pool].sort(
+    (a, b) => scoreMaleVoice(b, countryCode) - scoreMaleVoice(a, countryCode)
+  )[0];
+}
+
+export interface NellyMaleVoiceSelection {
+  voice: SpeechSynthesisVoice | null;
+  resolvedLocale: string;
+  matchedLabel: string;
+  matchQuality: "EXACT" | "AFRICAN_REGIONAL" | "NEUTRAL_FALLBACK";
+}
+
+function inferCountryFromLang(lang?: Lang): GovernanceCountryCode {
+  if (lang === "en-GH") return "GH";
+  if (lang === "en-ZA" || lang === "zu" || lang === "st" || lang === "af") return "ZA";
+  return "KE";
+}
+
+/**
+ * Single canonical male voice selector shared identically across
+ * Demo briefings, VoiceGovernanceTour, and GovernanceTrainingSuite.
+ */
+export function selectNellyMaleVoice(
+  countryCode?: GovernanceCountryCode,
+  lang?: Lang,
+  voicesArg?: SpeechSynthesisVoice[]
+): NellyMaleVoiceSelection {
+  const resolvedCountry = countryCode ?? inferCountryFromLang(lang);
+  const effectiveLang = lang ?? COUNTRY_DEFAULT_LANG[resolvedCountry];
+  const targetLocale =
+    effectiveLang === "zu"
+      ? "zu-ZA"
+      : effectiveLang === "st"
+      ? "st-ZA"
+      : effectiveLang === "af"
+      ? "af-ZA"
+      : effectiveLang === "sw"
+      ? resolvedCountry === "TZ"
+        ? "sw-TZ"
+        : resolvedCountry === "UG"
+        ? "sw-UG"
+        : "sw-KE"
+      : COUNTRY_TARGET_LOCALE[resolvedCountry];
+
+  const voices =
+    voicesArg ??
+    (typeof window !== "undefined" && "speechSynthesis" in window
+      ? window.speechSynthesis.getVoices()
+      : []);
+
+  if (!voices.length) {
+    return {
+      voice: null,
+      resolvedLocale: targetLocale,
+      matchedLabel: `${targetLocale} (Male Profile Pending)`,
+      matchQuality: "NEUTRAL_FALLBACK",
     };
-    return score(b) - score(a);
-  })[0];
+  }
+
+  const nonFemale = voices.filter((v) => !isExcludedFemaleVoice(v));
+  const pool = nonFemale.length > 0 ? nonFemale : voices;
+
+  // Priority 1: Male regional African voice matching active country/locale
+  const localeCandidates = Array.from(
+    new Set([
+      targetLocale,
+      COUNTRY_TARGET_LOCALE[resolvedCountry],
+      ...(LOCALE_PREFERENCE[effectiveLang] ?? []),
+    ])
+  );
+
+  for (const tag of localeCandidates) {
+    const tagLower = tag.toLowerCase();
+    const isAfricanTag = /-(za|ke|tz|ug|gh|ng)$/.test(tagLower) || /^(sw|zu|st|af)/.test(tagLower);
+
+    const exact = pool.filter(
+      (v) =>
+        (v.lang || "").toLowerCase() === tagLower &&
+        (!isUkRobotVoice(v) || isNamedMaleVoice(v))
+    );
+    if (exact.length > 0) {
+      const chosen = pickHighestScoredMale(exact, resolvedCountry);
+      return {
+        voice: chosen,
+        resolvedLocale: chosen.lang,
+        matchedLabel: `${chosen.name} (${chosen.lang})`,
+        matchQuality: tagLower === targetLocale.toLowerCase() ? "EXACT" : "AFRICAN_REGIONAL",
+      };
+    }
+
+    if (isAfricanTag) {
+      const prefix = tagLower.split("-")[0];
+      const prefixPool = pool.filter(
+        (v) =>
+          (v.lang || "").toLowerCase().startsWith(prefix) &&
+          (!isUkRobotVoice(v) || isNamedMaleVoice(v))
+      );
+      if (prefixPool.length > 0) {
+        const chosen = pickHighestScoredMale(prefixPool, resolvedCountry);
+        return {
+          voice: chosen,
+          resolvedLocale: chosen.lang,
+          matchedLabel: `${chosen.name} (${chosen.lang})`,
+          matchQuality: "AFRICAN_REGIONAL",
+        };
+      }
+    }
+  }
+
+  // Priority 1b: Any regional African male voice (e.g. Luke en-ZA, Abeo en-NG, Elimu sw-KE)
+  const anyAfricanMale = pool.filter(
+    (v) =>
+      (/-(za|ke|tz|ug|gh|ng)$/i.test(v.lang || "") ||
+        COUNTRY_REGIONAL_MALE_HINTS[resolvedCountry].test(v.name || "")) &&
+      !isUkRobotVoice(v)
+  );
+  if (anyAfricanMale.length > 0) {
+    const chosen = pickHighestScoredMale(anyAfricanMale, resolvedCountry);
+    return {
+      voice: chosen,
+      resolvedLocale: chosen.lang,
+      matchedLabel: `${chosen.name} (${chosen.lang})`,
+      matchQuality: "AFRICAN_REGIONAL",
+    };
+  }
+
+  // Priority 2: Warm male neural/natural English voices (Andrew, Brian, Guy, Steffan, etc.)
+  const warmMaleEnglish = pool.filter(
+    (v) =>
+      (v.lang || "").toLowerCase().startsWith("en") &&
+      isNamedMaleVoice(v) &&
+      !isUkRobotVoice(v)
+  );
+  if (warmMaleEnglish.length > 0) {
+    const chosen = pickHighestScoredMale(warmMaleEnglish, resolvedCountry);
+    return {
+      voice: chosen,
+      resolvedLocale: chosen.lang,
+      matchedLabel: `${chosen.name} (${chosen.lang})`,
+      matchQuality: "NEUTRAL_FALLBACK",
+    };
+  }
+
+  // Priority 3: Any remaining non-female voice on the system
+  const fallback = pickHighestScoredMale(pool, resolvedCountry);
+  return {
+    voice: fallback,
+    resolvedLocale: fallback.lang,
+    matchedLabel: `${fallback.name} (${fallback.lang})`,
+    matchQuality: "NEUTRAL_FALLBACK",
+  };
 }
 
 export function pickBestVoice(
   lang: Lang,
   voices: SpeechSynthesisVoice[]
 ): { voice: SpeechSynthesisVoice | null; matchedLabel: string } {
-  if (!voices.length) return { voice: null, matchedLabel: "Browser default voice" };
-
-  const prefs = LOCALE_PREFERENCE[lang] ?? LOCALE_PREFERENCE["en-KE"];
-  const cleanPool = voices.filter((v) => !isRoboticSapiVoice(v));
-  const pool = cleanPool.length > 0 ? cleanPool : voices;
-
-  for (const tag of prefs) {
-    const exact = pool.filter((v) => v.lang.toLowerCase() === tag.toLowerCase());
-    if (exact.length > 0) {
-      const natural = rankNaturalVoice(exact);
-      return { voice: natural, matchedLabel: `${natural.name} (${natural.lang})` };
-    }
-
-    const prefix = tag.split("-")[0].toLowerCase();
-    const partial = pool.filter((v) => v.lang.toLowerCase().startsWith(prefix));
-    if (partial.length > 0) {
-      const natural = rankNaturalVoice(partial);
-      return { voice: natural, matchedLabel: `${natural.name} (${natural.lang})` };
-    }
-  }
-
-  const best = rankNaturalVoice(pool);
-  return { voice: best, matchedLabel: `${best.name} (${best.lang})` };
+  const res = selectNellyMaleVoice(undefined, lang, voices);
+  return { voice: res.voice, matchedLabel: res.matchedLabel };
 }
 
 export function buildShiftBriefingScript({
