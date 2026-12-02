@@ -82,7 +82,7 @@ export const VOICE_TOUR_CHAPTERS: readonly VoiceTourChapter[] = [
     focusSectionId: "section-authority",
     buildNarration: (code) => {
       const reg = regionalRegulatorSummary(code);
-      return `Welcome to Service Station Compliance Mini. I am Nelly, your Global OHS Guru and AI Governance Architect, aligned to ${reg}. Every output separates probabilistic AI advisory from deterministic G.E.A.R. execution authority under ISO 45001:2018 plus 2027 clause 6.1.2.1 readiness, and ISO/IEC 42001:2023 Annex A.9.3. AI guidance holds canExecuteStatutorySignoff strictly false; only deterministic policy gates and authorized human appointees hold execution authority.`;
+      return `Welcome to Service Station Compliance Mini. I am Nelly, your Global O-H-S Guru and AI Governance Architect, aligned to ${reg}. Every screen separates AI coaching from deterministic GEAR safety gates under I-S-O 45001 and I-S-O 42001. AI advice can never sign off a statutory clearance. Only deterministic safety checks and authorized Section 16 point 2 human leaders hold sign-off authority.`;
     },
   },
   {
@@ -91,7 +91,7 @@ export const VOICE_TOUR_CHAPTERS: readonly VoiceTourChapter[] = [
     shortLabel: "2. Irreversible Harm Gate",
     focusSectionId: "section-stress-test",
     buildNarration: () =>
-      `Chapter 2 demonstrates Asymmetric Irreversibility. Because a hydrocarbon fire, underground tank leak, or un-isolated Permit-to-Work cannot be undone after execution, our G.E.A.R. pre-execution gate enforces a zero-override FAIL_CLOSED lock. Watch as missing Lock-Out Tag-Out, failed LEL gas-free testing, or a failed emergency shut-off triggers an immediate BLOCKED_PRE_EXECUTION status, mints a SHA-256 non-execution proof receipt under SANS 10089-3 and SANS 10087-1:2026, and opens a Tier 3 Section 16.2 escalation.`,
+      `Chapter 2 shows Asymmetric Irreversibility in action. A hydrocarbon fire, underground tank leak, or unsafe permit cannot be undone after it happens. That is why our GEAR gate enforces a zero-override fail-closed lock. If Lock-Out Tag-Out, gas-free L-E-L testing, or emergency shut-off fails, clearance stays blocked before execution. Each block mints a SHA-256 proof receipt under SANS 10089 part 3 and opens a Section 16 point 2 escalation.`,
   },
   {
     chapter: 3,
@@ -99,7 +99,7 @@ export const VOICE_TOUR_CHAPTERS: readonly VoiceTourChapter[] = [
     shortLabel: "3. Worker SWA & Anti-Suppression",
     focusSectionId: "section-swa",
     buildNarration: () =>
-      `Chapter 3 enforces Frontline Worker Stop-Work Authority under ISO 45001 Clause 5.4 and OHSA Section 14. When an attendant triggers Stop-Work Authority, the affected bay freezes into SWA_ACTIVE_LOCK. Crucially, our Anti-Suppression rule blocks any single supervisor from deleting, dismissing, or overriding that freeze. Releasing the lock requires dual sign-off from both the Health and Safety Representative and the Section 16.2 Appointee with verified corrective evidence.`,
+      `Chapter 3 protects frontline Worker Stop-Work Authority under I-S-O 45001 Clause 5 point 4 and OHSA Section 14. When an attendant triggers Stop-Work Authority, the bay enters a Stop-Work active lock. Our anti-suppression rule blocks any single supervisor from dismissing that freeze alone. Releasing work requires two sign-offs, one from the Health and Safety Rep and one from Section 16 point 2 management.`,
   },
   {
     chapter: 4,
@@ -107,7 +107,7 @@ export const VOICE_TOUR_CHAPTERS: readonly VoiceTourChapter[] = [
     shortLabel: "4. Anti-Rubber-Stamp Dwell Gate",
     focusSectionId: "section-scenario-c",
     buildNarration: () =>
-      `Chapter 4 defeats automation bias under ISO/IEC 42001 Annex A.6.2.6 and POPIA Section 71. A sub-3-second blind approval click is immediately intercepted and logged as a blocked rubber-stamp attempt, lowering vigilance telemetry if repeated. Only after an active 3-second minimum review, mandatory statutory reason code selection, and explicit human attestation does the gate unlock and seal a SHA-256 execution receipt.`,
+      `Chapter 4 stops rubber-stamp approvals under I-S-O 42001 Annex A 6 point 2 point 6 and POPIA Section 71. Clicking approve in under 3 seconds is caught right away and logged as a blocked rubber stamp. Supervisors must inspect for at least 3 seconds, choose a reason code, and confirm human attestation. Only then does the gate seal the verified SHA-256 receipt.`,
   },
   {
     chapter: 5,
@@ -115,7 +115,7 @@ export const VOICE_TOUR_CHAPTERS: readonly VoiceTourChapter[] = [
     shortLabel: "5. SHA-256 Chain & Export Pack",
     focusSectionId: "section-ledger",
     buildNarration: () =>
-      `Chapter 5 presents the tamper-evident SHA-256 hash-chained assurance ledger backed by Neon Postgres with fail-safe local persistence. Both approved actions and prevented blocks are cryptographically linked, automatically paired with closed-loop CAPA tickets under ISO 45001 Clause 10.2, and exportable in one click as a regulator-ready and insurer-ready Demonstrable Assurance Pack.`,
+      `Chapter 5 presents our tamper-evident SHA-256 assurance ledger backed by Neon Postgres with fail-safe local storage. Both approved checks and blocked hazards stay cryptographically chained together. Every block opens a closed-loop CAPA ticket under I-S-O 45001 Clause 10 point 2. With one click, you can export a complete Assurance Pack for regulators and insurers.`,
   },
 ];
 
@@ -140,7 +140,7 @@ export function answerNellyGovernanceQuestion(
     return {
       question: q,
       answer,
-      spokenScript: `To prevent LLM hallucination, statutory citations are never invented by a language model. They are deterministically bound to SA OHSA 85 of 1993, SANS 10089, SANS 10087-1:2026, Regulation R638, and ${reg}. Every AI output is locked to AI_ADVISORY_ONLY with canExecuteStatutorySignoff strictly false, while deterministic G.E.A.R. gates enforce compliance before execution.`,
+      spokenScript: `To stop AI hallucinations, safety citations never come from guesswork. They come from verified rules tied to OHSA 85 of 1993, SANS 10089 part 3, SANS 10087 part 1, Regulation R 6 3 8, and ${reg}. AI output stays advisory only with statutory sign-off disabled. Deterministic GEAR gates enforce every rule before work proceeds.`,
       authority,
       crosswalk,
       citations: [
@@ -161,7 +161,7 @@ export function answerNellyGovernanceQuestion(
     return {
       question: q,
       answer,
-      spokenScript: `We operationalize asymmetry of intervention by classifying physical forecourt hazards as IRREVERSIBLE_PHYSICAL_HAZARD with a zero-override FAIL_CLOSED lock. If emergency shutoffs, spill kits, LOTO isolation, or LEL gas-free tests fail, execution is blocked pre-action, a SHA-256 non-execution proof receipt is minted, and a Tier 3 escalation plus CAPA record are created automatically under ISO 45001 Clause 8.1.4 and SANS 10089.`,
+      spokenScript: `We handle irreversible harm with strict fail-closed pre-execution locks. Fuel spills, failed emergency shut-offs, missing Lock-Out Tag-Out, or missing gas-free tests cannot be undone once fire starts. Our GEAR gate blocks work before execution, mints a SHA-256 receipt, and opens a CAPA under I-S-O 45001 Clause 8 point 1 point 4 and SANS 10089 part 3.`,
       authority,
       crosswalk,
       citations: [
@@ -182,7 +182,7 @@ export function answerNellyGovernanceQuestion(
     return {
       question: q,
       answer,
-      spokenScript: `For ISO 45001:2018 plus 2027 readiness, ISO/IEC 42001:2023, and insurers, every forecourt control maps directly to standard clauses and generates SHA-256 hash-chained proof receipts. Insurers gain demonstrable proof not only of compliant sign-offs, but of every hazardous action and rubber-stamp approval blocked pre-execution, exportable in one click.`,
+      spokenScript: `For I-S-O 45001, I-S-O 42001, and insurer audits, every forecourt gate maps straight to standard clauses. Each check seals a SHA-256 hash-chained receipt into our ledger. Auditors and insurers see both approved handovers and every unsafe task blocked before a loss. You can export the entire Assurance Pack in one click.`,
       authority,
       crosswalk,
       citations: [
@@ -203,7 +203,7 @@ export function answerNellyGovernanceQuestion(
     return {
       question: q,
       answer,
-      spokenScript: `Multi-agent delegation across multi-site fuel networks uses attenuated scope: AI agents remain permanently capped at AI_ADVISORY_ONLY and can never mint statutory sign-offs. Site clearances are bound to the active siteCode and 4-tier escalation ladder, while any Stop-Work Authority or gate failure immediately revokes clearance until dual Section 16.2 and H&S Representative verification restores it.`,
+      spokenScript: `Multi-site fuel networks use strict attenuated scope across every station. AI agents stay advisory only and can never grant statutory sign-off rights. Site clearances follow our 4-tier escalation ladder with live S-L-A timers. Any Stop-Work lock freezes site release immediately until dual Section 16 point 2 and Health and Safety Rep sign-off.`,
       authority,
       crosswalk,
       citations: [
@@ -225,7 +225,7 @@ export function answerNellyGovernanceQuestion(
   return {
     question: q,
     answer,
-    spokenScript: `Under ${reg}, Service Station Compliance Mini enforces strict separation between AI advisory and deterministic G.E.A.R. pre-execution gates. Irreversible forecourt hazards, missing Permits to Work, worker Stop-Work locks, and sub-3-second rubber-stamp approvals are blocked pre-execution and sealed into a SHA-256 assurance ledger aligned to ISO 45001 and ISO/IEC 42001.`,
+    spokenScript: `Under ${reg}, Service Station Compliance Mini keeps AI coaching separate from deterministic GEAR gates. Critical forecourt hazards, missing Permits to Work, worker Stop-Work locks, and rushed approvals under 3 seconds stay fail-closed. Every decision is sealed into a SHA-256 ledger aligned to I-S-O 45001 and I-S-O 42001.`,
     authority,
     crosswalk,
     citations: [

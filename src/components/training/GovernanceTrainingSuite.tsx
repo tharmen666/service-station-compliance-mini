@@ -26,6 +26,8 @@ import { useGovernance, type GovernedGateOutcome } from "@/lib/governance/govern
 import type { GovernanceCountryCode } from "@/lib/governance/standards-authority";
 import {
   COUNTRY_ACCENT_PROFILES,
+  DEFAULT_EXECUTIVE_RATE,
+  EXECUTIVE_SPEED_PRESETS,
   pauseNarration,
   resumeNarration,
   speakWithCountryAccent,
@@ -71,7 +73,7 @@ const TRAINING_MODULES: ForecourtTrainingModule[] = [
       "Section 37 & 38: Mandatory Section 37(2) contractor indemnity/mandate agreements and statutory penalties for reckless non-compliance.",
     ],
     narrationScript:
-      "Module 1 covers South African OHSA 85 of 1993 Statutory Accountability for forecourt operations. Under Section 8, employers must maintain safe dispensing and tanker offload systems. Under Section 14, every forecourt attendant holds protected Stop-Work Authority and cannot be penalized for halting an unsafe task. Under Sections 16.1 and 16.2, statutory accountability flows from the CEO to appointed site leaders, while Section 37 requires signed contractor mandates before non-routine work begins.",
+      "Module 1 covers South African OHSA 85 of 1993 accountability for forecourt teams. Under Section 8, employers must keep fuel offloading and dispensing safe every day. Under Section 14, every attendant holds protected Stop-Work Authority. No one can punish a worker for pausing an unsafe task. Statutory responsibility flows from the C-E-O under Section 16 point 1 to site leaders under Section 16 point 2. Before outside contractors start pump work, Section 37 requires a signed mandate.",
     quiz: [
       {
         id: "m1-q1",
@@ -146,7 +148,7 @@ const TRAINING_MODULES: ForecourtTrainingModule[] = [
       "Regulation R638 Hygiene: Strict separation between hydrocarbon/spill waste handling and forecourt food/catering prep zones.",
     ],
     narrationScript:
-      "Module 2 covers SANS 10089, SANS 10087-1 2026 LPG controls, and Regulation R638 forecourt hygiene. Before any bulk tanker offload begins, crews must verify positive ullage capacity, attach the grounding and bonding clamp, lock vapour recovery couplings, and stage spill kits. For LPG cages under SANS 10087-1 2026, ignition exclusion zones are non-negotiable, and Regulation R638 separates fuel contamination risks cleanly from forecourt convenience food safety.",
+      "Module 2 covers SANS 10089, SANS 10087 part 1 for L-P-G safety, and Regulation R 6 3 8 hygiene. Before a tanker offload starts, always confirm free tank ullage capacity. Connect the earthing and bonding clamp first, then lock the vapour recovery hose. Stage spill kits near the fill point before opening any valve. Under SANS 10087 part 1, keep L-P-G cages ventilated and clear of ignition sources. Under Regulation R 6 3 8, keep fuel handling strictly separate from forecourt food prep.",
     quiz: [
       {
         id: "m2-q1",
@@ -221,7 +223,7 @@ const TRAINING_MODULES: ForecourtTrainingModule[] = [
       "Closed-Loop CAPA (Cl. 10.2): Hazards require documented physical rectification evidence + Section 16.2 verification (>=3s dwell).",
     ],
     narrationScript:
-      "Module 3 trains forecourt crews in Fire Marshal duties, Emergency Shut-Off actuation, and HIRA risk control. Every attendant must execute E-Stop isolation within seconds of a drive-away breakaway or spill. Under ISO 45001 Clause 8.1.4 and UK HSE DSEAR, non-routine maintenance cannot start until Lock-Out Tag-Out isolation, a calibrated LEL gas-free reading under 10 percent, and contractor fitness medicals are verified in G.E.A.R. logic.",
+      "Module 3 trains forecourt crews in Fire Marshal response, Emergency Shut-Off action, and HIRA hazard control. If a vehicle pulls away with a nozzle attached, hit the red Emergency Shut-Off immediately. Clear customers upwind and isolate every ignition source right away. Under I-S-O 45001 Clause 8 point 1 point 4, maintenance permits stay fail-closed until three checks pass. You need physical Lock-Out Tag-Out, a gas-free reading below 10 percent L-E-L, and valid contractor medicals.",
     quiz: [
       {
         id: "m3-q1",
@@ -296,7 +298,7 @@ const TRAINING_MODULES: ForecourtTrainingModule[] = [
       "Tamper-Evident Proof Receipts (ISO/IEC 42001): Every gate verdict mints a SHA-256 hash-chained receipt exportable to regulators and insurers.",
     ],
     narrationScript:
-      "Module 4 governs AI Assurance and POPIA Section 71 compliance. Under ISO IEC 42001 and NIST AI RMF 1.0, Nelly is strictly advisory only and can never sign a statutory clearance. Every irreversible hazard is gated by deterministic G.E.A.R. logic. If a human clicks approve in under 3 seconds, Anti-Automation-Bias blocks the rubber stamp and logs a Proof Receipt into the tamper-evident SHA-256 Assurance Ledger.",
+      "Module 4 covers AI Governance and POPIA Section 71 human oversight rules. Under I-S-O 42001, Nelly gives helpful advice, yet AI never signs off a safety permit. Deterministic GEAR gates stay fail-closed whenever critical physical checks are incomplete. If someone clicks approve in under 3 seconds, our gate blocks the rubber stamp. Every decision mints a tamper-evident SHA-256 receipt for your audit ledger.",
     quiz: [
       {
         id: "m4-q1",
@@ -387,6 +389,7 @@ export function GovernanceTrainingSuite() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [speechRate, setSpeechRate] = useState<number>(DEFAULT_EXECUTIVE_RATE);
   const [voiceLabel, setVoiceLabel] = useState<string>(
     COUNTRY_ACCENT_PROFILES[activeCountryCode].badgeText
   );
@@ -434,6 +437,7 @@ export function GovernanceTrainingSuite() {
       text: `${activeModule.title}. ${activeModule.narrationScript}`,
       countryCode: activeCountryCode,
       lang,
+      rate: speechRate,
       muted: isMuted,
       onStart: (m) => {
         setVoiceLabel(m.voiceName);
@@ -614,6 +618,29 @@ export function GovernanceTrainingSuite() {
               {isMuted ? <VolumeX size={14} aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
               {isMuted ? "Muted" : "Audio On"}
             </button>
+            <div
+              className="inline-flex items-center rounded-xl border border-slate-700 bg-slate-900/90 p-0.5"
+              role="group"
+              aria-label="Module narration speed"
+            >
+              {EXECUTIVE_SPEED_PRESETS.map((preset) => {
+                const selected = speechRate === preset.value;
+                return (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => setSpeechRate(preset.value)}
+                    className={`min-h-[32px] rounded-lg px-2 py-1 text-[11px] font-black transition-colors cursor-pointer ${
+                      selected
+                        ? "bg-amber-500 text-slate-950"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <span className="font-mono text-[11px] font-bold text-cyan-300">
             Voice: {voiceLabel}

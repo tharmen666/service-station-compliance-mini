@@ -22,6 +22,8 @@ import {
 import type { GovernanceCountryCode } from "@/lib/governance/standards-authority";
 import {
   COUNTRY_ACCENT_PROFILES,
+  DEFAULT_EXECUTIVE_RATE,
+  EXECUTIVE_SPEED_PRESETS,
   loadSpeechVoices,
   pauseNarration,
   resolveCountryAccentLocale,
@@ -52,6 +54,7 @@ export function VoiceGovernanceTour({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [speechRate, setSpeechRate] = useState<number>(DEFAULT_EXECUTIVE_RATE);
   const [caption, setCaption] = useState<string>(
     VOICE_TOUR_CHAPTERS[0].buildNarration(countryCode)
   );
@@ -95,6 +98,7 @@ export function VoiceGovernanceTour({
       text,
       countryCode,
       lang: activeLang,
+      rate: speechRate,
       muted,
       onStart: (m) => {
         setMatchedVoiceLabel(m.voiceName);
@@ -214,6 +218,29 @@ export function VoiceGovernanceTour({
             {muted ? <VolumeX size={14} aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
             {muted ? "Muted" : "Voice On"}
           </button>
+          <div
+            className="inline-flex items-center rounded-xl border border-slate-700 bg-slate-950/90 p-0.5"
+            role="group"
+            aria-label="Narration speed selector"
+          >
+            {EXECUTIVE_SPEED_PRESETS.map((preset) => {
+              const selected = speechRate === preset.value;
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  onClick={() => setSpeechRate(preset.value)}
+                  className={`min-h-[34px] rounded-lg px-2 py-1 text-[11px] font-black transition-colors cursor-pointer ${
+                    selected
+                      ? "bg-amber-500 text-slate-950"
+                      : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}

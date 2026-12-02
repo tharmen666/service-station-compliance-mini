@@ -12,6 +12,25 @@ const LOCALE_PREFERENCE: Record<Lang, string[]> = {
   rw: ["rw-RW", "rw", "sw-KE", "en-KE", "en"],
 };
 
+function isRoboticSapiVoice(v: SpeechSynthesisVoice): boolean {
+  const n = v.name.toLowerCase();
+  if (/natural|online|neural/.test(n)) return false;
+  return /\bmicrosoft\s+(david|zira|mark|george|hazel|susan)\b|espeak/i.test(n);
+}
+
+function rankNaturalVoice(pool: SpeechSynthesisVoice[]): SpeechSynthesisVoice {
+  return [...pool].sort((a, b) => {
+    const score = (v: SpeechSynthesisVoice) => {
+      let s = 0;
+      if (/natural|online|neural/i.test(v.name)) s += 100;
+      if (/google/i.test(v.name) && !/google uk english/i.test(v.name)) s += 20;
+      if (isRoboticSapiVoice(v)) s -= 120;
+      return s;
+    };
+    return score(b) - score(a);
+  })[0];
+}
+
 export function pickBestVoice(
   lang: Lang,
   voices: SpeechSynthesisVoice[]
@@ -19,25 +38,26 @@ export function pickBestVoice(
   if (!voices.length) return { voice: null, matchedLabel: "Browser default voice" };
 
   const prefs = LOCALE_PREFERENCE[lang] ?? LOCALE_PREFERENCE["en-KE"];
+  const cleanPool = voices.filter((v) => !isRoboticSapiVoice(v));
+  const pool = cleanPool.length > 0 ? cleanPool : voices;
 
   for (const tag of prefs) {
-    const exact = voices.filter((v) => v.lang.toLowerCase() === tag.toLowerCase());
+    const exact = pool.filter((v) => v.lang.toLowerCase() === tag.toLowerCase());
     if (exact.length > 0) {
-      const natural =
-        exact.find((v) => /natural|online|google|microsoft/i.test(v.name)) ?? exact[0];
+      const natural = rankNaturalVoice(exact);
       return { voice: natural, matchedLabel: `${natural.name} (${natural.lang})` };
     }
 
     const prefix = tag.split("-")[0].toLowerCase();
-    const partial = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix));
+    const partial = pool.filter((v) => v.lang.toLowerCase().startsWith(prefix));
     if (partial.length > 0) {
-      const natural =
-        partial.find((v) => /natural|online|google|microsoft/i.test(v.name)) ?? partial[0];
+      const natural = rankNaturalVoice(partial);
       return { voice: natural, matchedLabel: `${natural.name} (${natural.lang})` };
     }
   }
 
-  return { voice: voices[0], matchedLabel: `${voices[0].name} (${voices[0].lang})` };
+  const best = rankNaturalVoice(pool);
+  return { voice: best, matchedLabel: `${best.name} (${best.lang})` };
 }
 
 export function buildShiftBriefingScript({

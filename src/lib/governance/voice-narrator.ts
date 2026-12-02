@@ -1,12 +1,21 @@
 /**
- * Country-Authentic Accent & Language Voice Engine
- * Binds Web Speech synthesis (or optional ElevenLabs /api/tts) strictly to active
- * country preset (ZA, KE, TZ, UG, GH) and language (English, Swahili, isiZulu, Sesotho, Afrikaans).
- * NEVER selects generic UK British (en-GB / Google UK English) when an African or neutral voice is available.
+ * Country-Authentic Accent & Language Voice Engine (Cloned & Upgraded from voiceBriefing.ts)
+ * Prioritizes Edge/Windows Online (Natural) & Neural voices (Leah, Luke, Ayanda, Asilia,
+ * Chilemba, Wanjiku, Abeo, Sonia, Libby, Aria, Jenny), strictly avoids robotic desktop SAPI
+ * voices (David, Zira, Mark) and generic UK robots, and speaks in calm breath-paced
+ * sentences (default 0.88x rate, pitch 1.0, 260ms pause between sentences).
  */
 
 import type { Lang } from "../types";
 import type { GovernanceCountryCode } from "./standards-authority";
+
+export const DEFAULT_EXECUTIVE_RATE = 0.88;
+
+export const EXECUTIVE_SPEED_PRESETS = [
+  { value: 0.8, label: "0.80x Calm" },
+  { value: 0.88, label: "0.88x Natural" },
+  { value: 1.0, label: "1.0x Normal" },
+] as const;
 
 export interface CountryAccentProfile {
   countryCode: GovernanceCountryCode;
@@ -81,11 +90,11 @@ export const COUNTRY_ACCENT_PROFILES: Record<GovernanceCountryCode, CountryAccen
 };
 
 const AFRICAN_FALLBACK_CHAIN: Record<GovernanceCountryCode, string[]> = {
-  ZA: ["en-ZA", "zu-ZA", "st-ZA", "af-ZA", "en-KE", "en-NG", "en-Africa", "en"],
-  KE: ["en-KE", "sw-KE", "en-TZ", "en-UG", "en-ZA", "en-NG", "en-Africa", "en"],
-  TZ: ["en-TZ", "sw-TZ", "sw-KE", "en-KE", "en-UG", "en-ZA", "en-Africa", "en"],
-  UG: ["en-UG", "sw-UG", "en-KE", "sw-KE", "en-TZ", "en-ZA", "en-Africa", "en"],
-  GH: ["en-GH", "en-NG", "en-KE", "en-ZA", "en-Africa", "en"],
+  ZA: ["en-ZA", "zu-ZA", "st-ZA", "af-ZA", "en-KE", "en-NG", "en-TZ", "en-UG", "en-GH"],
+  KE: ["en-KE", "sw-KE", "en-TZ", "en-UG", "en-ZA", "en-NG", "en-GH"],
+  TZ: ["en-TZ", "sw-TZ", "sw-KE", "en-KE", "en-UG", "en-ZA", "en-NG"],
+  UG: ["en-UG", "sw-UG", "en-KE", "sw-KE", "en-TZ", "en-ZA", "en-NG"],
+  GH: ["en-GH", "en-NG", "en-KE", "en-ZA", "en-TZ"],
 };
 
 export function resolveCountryAccentLocale(
@@ -103,17 +112,48 @@ export function resolveCountryAccentLocale(
   return COUNTRY_ACCENT_PROFILES[countryCode].defaultEnglishLocale;
 }
 
-function isUkBritishVoice(v: SpeechSynthesisVoice): boolean {
+export function isRoboticDesktopVoice(v: SpeechSynthesisVoice): boolean {
+  const name = v.name.toLowerCase();
+  if (/natural|online|neural/.test(name)) return false;
+  return /\bmicrosoft\s+(david|zira|mark|george|hazel|susan|richard|linda|james)\b|espeak/i.test(
+    name
+  );
+}
+
+function isNaturalOnlineVoice(v: SpeechSynthesisVoice): boolean {
+  const name = v.name.toLowerCase();
+  return (
+    /natural|online|neural/.test(name) ||
+    /\b(leah|luke|ayanda|asilia|chilemba|wanjiku|rafiki|rehema|thando|adri|abeo|sonia|libby|aria|jenny|ava|emma)\b/.test(
+      name
+    )
+  );
+}
+
+function isUkRobotVoice(v: SpeechSynthesisVoice): boolean {
   const tag = v.lang.toLowerCase();
   const name = v.name.toLowerCase();
-  return tag === "en-gb" || name.includes("google uk english") || name.includes("british");
+  if (name.includes("google uk english")) return true;
+  if (tag === "en-gb" && !isNaturalOnlineVoice(v)) return true;
+  return false;
+}
+
+function scoreVoiceQuality(v: SpeechSynthesisVoice): number {
+  const name = v.name.toLowerCase();
+  let score = 0;
+  if (isNaturalOnlineVoice(v)) score += 100;
+  if (/online \(natural\)|neural/.test(name)) score += 40;
+  if (/\b(ayanda|leah|wanjiku|asilia|abeo|rehema|thando|adri|sonia|libby|aria|jenny|ava|emma)\b/.test(name)) {
+    score += 20;
+  }
+  if (/google/i.test(name) && !isUkRobotVoice(v)) score += 15;
+  if (isUkRobotVoice(v)) score -= 60;
+  if (isRoboticDesktopVoice(v)) score -= 120;
+  return score;
 }
 
 function pickBestInPool(pool: SpeechSynthesisVoice[]): SpeechSynthesisVoice {
-  return (
-    pool.find((v) => /natural|online|microsoft|google/i.test(v.name) && !isUkBritishVoice(v)) ??
-    pool[0]
-  );
+  return [...pool].sort((a, b) => scoreVoiceQuality(b) - scoreVoiceQuality(a))[0];
 }
 
 export interface VoiceMatchResult {
@@ -138,7 +178,11 @@ export function selectCountryAuthenticVoice(
   }
 
   const targetLower = targetLocale.toLowerCase();
-  const exactPool = voices.filter((v) => v.lang.toLowerCase() === targetLower);
+  const nonRobotPool = voices.filter((v) => !isRoboticDesktopVoice(v) && !isUkRobotVoice(v));
+  const preferredPool = nonRobotPool.length > 0 ? nonRobotPool : voices;
+
+  // 1. Exact regional locale match (preferring Natural/Online voices)
+  const exactPool = preferredPool.filter((v) => v.lang.toLowerCase() === targetLower);
   if (exactPool.length > 0) {
     const v = pickBestInPool(exactPool);
     return {
@@ -149,7 +193,7 @@ export function selectCountryAuthenticVoice(
     };
   }
 
-  // Regional African English / Bantu family match
+  // 2. African regional chain (e.g. en-KE -> en-TZ / en-ZA / sw-KE / en-NG)
   const regionalOrder = [
     targetLocale,
     ...AFRICAN_FALLBACK_CHAIN[countryCode].filter((x) => x.toLowerCase() !== targetLower),
@@ -157,9 +201,7 @@ export function selectCountryAuthenticVoice(
 
   for (const candidate of regionalOrder) {
     const cLower = candidate.toLowerCase();
-    const exactRegional = voices.filter(
-      (v) => v.lang.toLowerCase() === cLower && !isUkBritishVoice(v)
-    );
+    const exactRegional = preferredPool.filter((v) => v.lang.toLowerCase() === cLower);
     if (exactRegional.length > 0) {
       const v = pickBestInPool(exactRegional);
       return {
@@ -172,9 +214,7 @@ export function selectCountryAuthenticVoice(
 
     const prefix = cLower.split("-")[0];
     if (prefix !== "en") {
-      const prefixRegional = voices.filter(
-        (v) => v.lang.toLowerCase().startsWith(prefix) && !isUkBritishVoice(v)
-      );
+      const prefixRegional = preferredPool.filter((v) => v.lang.toLowerCase().startsWith(prefix));
       if (prefixRegional.length > 0) {
         const v = pickBestInPool(prefixRegional);
         return {
@@ -187,12 +227,12 @@ export function selectCountryAuthenticVoice(
     }
   }
 
-  // Neutral non-UK English fallback (explicitly avoids Google UK English when alternatives exist)
-  const nonUkEnglish = voices.filter(
-    (v) => v.lang.toLowerCase().startsWith("en") && !isUkBritishVoice(v)
+  // 3. Natural / Online / warm English voices (never robotic David/Zira/Mark or Google UK English when alternatives exist)
+  const naturalEnglish = preferredPool.filter(
+    (v) => v.lang.toLowerCase().startsWith("en") && isNaturalOnlineVoice(v)
   );
-  if (nonUkEnglish.length > 0) {
-    const v = pickBestInPool(nonUkEnglish);
+  if (naturalEnglish.length > 0) {
+    const v = pickBestInPool(naturalEnglish);
     return {
       voice: v,
       resolvedLocale: v.lang,
@@ -201,13 +241,65 @@ export function selectCountryAuthenticVoice(
     };
   }
 
-  const lastResort = voices.find((v) => !isUkBritishVoice(v)) ?? voices[0];
+  // 4. Clean non-robot neutral English fallback
+  const neutralEnglish = preferredPool.filter((v) => v.lang.toLowerCase().startsWith("en"));
+  if (neutralEnglish.length > 0) {
+    const v = pickBestInPool(neutralEnglish);
+    return {
+      voice: v,
+      resolvedLocale: v.lang,
+      voiceName: `${v.name} (${v.lang})`,
+      matchQuality: "NEUTRAL_FALLBACK",
+    };
+  }
+
+  const bestRemaining = pickBestInPool(voices);
   return {
-    voice: lastResort,
-    resolvedLocale: lastResort.lang,
-    voiceName: `${lastResort.name} (${lastResort.lang})`,
+    voice: bestRemaining,
+    resolvedLocale: bestRemaining.lang,
+    voiceName: `${bestRemaining.name} (${bestRemaining.lang})`,
     matchQuality: "NEUTRAL_FALLBACK",
   };
+}
+
+/**
+ * Normalizes technical tokens so Web Speech reads abbreviations and statutory numbers
+ * smoothly without rushing or stumbling.
+ */
+export function normalizeForNaturalSpeech(rawText: string): string {
+  return rawText
+    .replaceAll("ISO/IEC 42001:2023", "I-S-O 42001")
+    .replaceAll("ISO/IEC 42001", "I-S-O 42001")
+    .replaceAll("ISO 45001:2018", "I-S-O 45001")
+    .replaceAll("ISO 45001:2027", "I-S-O 45001 2027")
+    .replaceAll("ISO 45001", "I-S-O 45001")
+    .replace(/\bCl\.\s*(\d+(?:\.\d+)*)/gi, "Clause $1")
+    .replace(/\bSec(?:tion)?\.?\s*16\.2\b/gi, "Section 16 point 2")
+    .replace(/\bSec(?:tion)?\.?\s*16\.1\b/gi, "Section 16 point 1")
+    .replace(/\bSec\.\s*(\d+)/gi, "Section $1")
+    .replaceAll("SANS 10087-1:2026", "SANS 10087 part 1")
+    .replaceAll("SANS 10089-3", "SANS 10089 part 3")
+    .replaceAll("SANS 10089-1", "SANS 10089 part 1")
+    .replaceAll("Reg R638", "Regulation R 6 3 8")
+    .replaceAll("FAIL_CLOSED", "fail-closed")
+    .replaceAll("BLOCKED_PRE_EXECUTION", "blocked before execution")
+    .replaceAll("SWA_ACTIVE_LOCK", "Stop-Work active lock")
+    .replaceAll("AI_ADVISORY_ONLY", "AI advisory only")
+    .replaceAll("IRREVERSIBLE_PHYSICAL_HAZARD", "irreversible physical hazard")
+    .replaceAll("REVERSIBLE_ADMINISTRATIVE", "reversible administrative hold")
+    .replaceAll("canExecuteStatutorySignoff", "statutory sign-off permission")
+    .replaceAll("G.E.A.R.", "GEAR")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function splitIntoBreathSentences(text: string): string[] {
+  const normalized = normalizeForNaturalSpeech(text);
+  const parts = normalized
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts : [normalized];
 }
 
 export async function loadSpeechVoices(timeoutMs = 1000): Promise<SpeechSynthesisVoice[]> {
@@ -231,8 +323,17 @@ export async function loadSpeechVoices(timeoutMs = 1000): Promise<SpeechSynthesi
 }
 
 let activeAudioEl: HTMLAudioElement | null = null;
+let narrationSessionId = 0;
+let pendingPauseTimer: number | null = null;
+let isManuallyPaused = false;
 
 export function stopNarration(): void {
+  narrationSessionId += 1;
+  isManuallyPaused = false;
+  if (pendingPauseTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(pendingPauseTimer);
+    pendingPauseTimer = null;
+  }
   if (activeAudioEl) {
     activeAudioEl.pause();
     activeAudioEl.currentTime = 0;
@@ -244,6 +345,7 @@ export function stopNarration(): void {
 }
 
 export function pauseNarration(): void {
+  isManuallyPaused = true;
   if (activeAudioEl && !activeAudioEl.paused) {
     activeAudioEl.pause();
   }
@@ -253,6 +355,7 @@ export function pauseNarration(): void {
 }
 
 export function resumeNarration(): void {
+  isManuallyPaused = false;
   if (activeAudioEl && activeAudioEl.paused) {
     void activeAudioEl.play();
   }
@@ -260,6 +363,8 @@ export function resumeNarration(): void {
     window.speechSynthesis.resume();
   }
 }
+
+const INTER_SENTENCE_PAUSE_MS = 260;
 
 export async function speakWithCountryAccent(params: {
   text: string;
@@ -276,12 +381,15 @@ export async function speakWithCountryAccent(params: {
   const match = selectCountryAuthenticVoice(targetLocale, voices, params.countryCode);
 
   stopNarration();
+  const sessionId = narrationSessionId;
 
   if (params.muted) {
     params.onStart?.(match);
     params.onEnd?.();
     return match;
   }
+
+  const spokenText = normalizeForNaturalSpeech(params.text);
 
   // Optional ElevenLabs /api/tts hook when explicitly enabled
   if (process.env.NEXT_PUBLIC_ELEVENLABS_ENABLED === "true") {
@@ -291,13 +399,13 @@ export async function speakWithCountryAccent(params: {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          text: params.text,
+          text: spokenText,
           countryCode: params.countryCode,
           locale: targetLocale,
           voiceId: profile.elevenLabsVoiceId,
         }),
       });
-      if (res.ok) {
+      if (res.ok && sessionId === narrationSessionId) {
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
@@ -317,7 +425,7 @@ export async function speakWithCountryAccent(params: {
         return match;
       }
     } catch {
-      // Fall through seamlessly to browser speechSynthesis
+      // Fall through seamlessly to paced browser speechSynthesis
     }
   }
 
@@ -327,19 +435,68 @@ export async function speakWithCountryAccent(params: {
     return match;
   }
 
-  const utterance = new SpeechSynthesisUtterance(params.text);
-  utterance.lang = match.voice?.lang ?? targetLocale;
-  if (match.voice) {
-    utterance.voice = match.voice;
-  }
-  utterance.rate = params.rate ?? 0.98;
-  utterance.pitch = 1.0;
+  const sentences = splitIntoBreathSentences(spokenText);
+  const effectiveRate = params.rate ?? DEFAULT_EXECUTIVE_RATE;
+  let startedReported = false;
 
-  utterance.onstart = () => params.onStart?.(match);
-  utterance.onend = () => params.onEnd?.();
-  utterance.onerror = () => params.onError?.();
+  const speakSentenceAt = (index: number) => {
+    if (sessionId !== narrationSessionId) return;
+    if (index >= sentences.length) {
+      params.onEnd?.();
+      return;
+    }
 
-  window.speechSynthesis.speak(utterance);
+    const utterance = new SpeechSynthesisUtterance(sentences[index]);
+    utterance.lang = match.voice?.lang ?? targetLocale;
+    if (match.voice) {
+      utterance.voice = match.voice;
+    }
+    utterance.rate = effectiveRate;
+    utterance.pitch = 1.0;
+
+    utterance.onstart = () => {
+      if (sessionId !== narrationSessionId) return;
+      if (!startedReported) {
+        startedReported = true;
+        params.onStart?.(match);
+      }
+    };
+
+    utterance.onend = () => {
+      if (sessionId !== narrationSessionId) return;
+      if (index + 1 >= sentences.length) {
+        params.onEnd?.();
+        return;
+      }
+      pendingPauseTimer = window.setTimeout(() => {
+        pendingPauseTimer = null;
+        if (sessionId !== narrationSessionId) return;
+        if (isManuallyPaused) {
+          // Wait cleanly until resumed before speaking next sentence
+          const waitForResume = window.setInterval(() => {
+            if (sessionId !== narrationSessionId) {
+              window.clearInterval(waitForResume);
+              return;
+            }
+            if (!isManuallyPaused) {
+              window.clearInterval(waitForResume);
+              speakSentenceAt(index + 1);
+            }
+          }, 120);
+          return;
+        }
+        speakSentenceAt(index + 1);
+      }, INTER_SENTENCE_PAUSE_MS);
+    };
+
+    utterance.onerror = () => {
+      if (sessionId !== narrationSessionId) return;
+      params.onError?.();
+    };
+
+    window.speechSynthesis.speak(utterance);
+  };
+
+  speakSentenceAt(0);
   return match;
 }
-
