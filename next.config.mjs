@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  serverExternalPackages: ["@andresaya/edge-tts", "ws"],
   eslint: {
     ignoreDuringBuilds: true,
   },

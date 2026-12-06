@@ -1,0 +1,161 @@
+{
+  "voice": "en-ZA-LukeNeural",
+  "clips": [
+    {
+      "id": "f753e612",
+      "file": "public/voice/nelly/f753e612.mp3",
+      "source": "tour-ch1-ZA",
+      "text": "Welcome to Service Station Compliance Mini. I am Nelly, your Global O-H-S Guru and AI Governance Architect, aligned to DMRE / DFFE | OHSA Act 85 of 1993 | SANS 10089 & SANS 10087 part 1. Every screen separates AI coaching from deterministic GEAR safety gates under I-S-O 45001 and I-S-O 42001. AI advice can never sign off a statutory clearance. Only deterministic safety checks and authorized Section 16 point 2 human leaders hold sign-off authority."
+    },
+    {
+      "id": "7a693932",
+      "file": "public/voice/nelly/7a693932.mp3",
+      "source": "tour-ch2-ZA",
+      "text": "Chapter 2 shows Asymmetric Irreversibility in action. A hydrocarbon fire, underground tank leak, or unsafe permit cannot be undone after it happens. That is why our GEAR gate enforces a zero-override fail-closed lock. If Lock-Out Tag-Out, gas-free L-E-L testing, or emergency shut-off fails, clearance stays blocked before execution. Each block mints a SHA-256 proof receipt under SANS 10089 part 3 and opens a Section 16 point 2 escalation."
+    },
+    {
+      "id": "39ea408d",
+      "file": "public/voice/nelly/39ea408d.mp3",
+      "source": "tour-ch3-ZA",
+      "text": "Chapter 3 protects frontline Worker Stop-Work Authority under I-S-O 45001 Clause 5 point 4 and OHSA Section 14. When an attendant triggers Stop-Work Authority, the bay enters a Stop-Work active lock. Our anti-suppression rule blocks any single supervisor from dismissing that freeze alone. Releasing work requires two sign-offs, one from the Health and Safety Rep and one from Section 16 point 2 management."
+    },
+    {
+      "id": "e9c77876",
+      "file": "public/voice/nelly/e9c77876.mp3",
+      "source": "tour-ch4-ZA",
+      "text": "Chapter 4 stops rubber-stamp approvals under I-S-O 42001 Annex A 6 point 2 point 6 and POPIA Section 71. Clicking approve in under 3 seconds is caught right away and logged as a blocked rubber stamp. Supervisors must inspect for at least 3 seconds, choose a reason code, and confirm human attestation. Only then does the gate seal the verified SHA-256 receipt."
+    },
+    {
+      "id": "4387ddae",
+      "file": "public/voice/nelly/4387ddae.mp3",
+      "source": "tour-ch5-ZA",
+      "text": "Chapter 5 presents our tamper-evident SHA-256 assurance ledger backed by Neon Postgres with fail-safe local storage. Both approved checks and blocked hazards stay cryptographically chained together. Every block opens a closed-loop CAPA ticket under I-S-O 45001 Clause 10 point 2. With one click, you can export a complete Assurance Pack for regulators and insurers."
+    },
+    {
+      "id": "3b2535f7",
+      "file": "public/voice/nelly/3b2535f7.mp3",
+      "source": "qa-q-hallucination-ZA",
+      "text": "To stop AI hallucinations, safety citations never come from guesswork. They come from verified rules tied to OHSA 85 of 1993, SANS 10089 part 3, SANS 10087 part 1, Regulation R 6 3 8, and DMRE / DFFE | OHSA Act 85 of 1993 | SANS 10089 & SANS 10087 part 1. AI output stays advisory only with statutory sign-off disabled. Deterministic GEAR gates enforce every rule before work proceeds."
+    },
+    {
+      "id": "a20f8ee0",
+      "file": "public/voice/nelly/a20f8ee0.mp3",
+      "source": "qa-q-asymmetry-ZA",
+      "text": "We handle irreversible harm with strict fail-closed pre-execution locks. Fuel spills, failed emergency shut-offs, missing Lock-Out Tag-Out, or missing gas-free tests cannot be undone once fire starts. Our GEAR gate blocks work before execution, mints a SHA-256 receipt, and opens a CAPA under I-S-O 45001 Clause 8 point 1 point 4 and SANS 10089 part 3."
+    },
+    {
+      "id": "57824754",
+      "file": "public/voice/nelly/57824754.mp3",
+      "source": "qa-q-iso-insurer-ZA",
+      "text": "For I-S-O 45001, I-S-O 42001, and insurer audits, every forecourt gate maps straight to standard clauses. Each check seals a SHA-256 hash-chained receipt into our ledger. Auditors and insurers see both approved handovers and every unsafe task blocked before a loss. You can export the entire Assurance Pack in one click."
+    },
+    {
+      "id": "539b5802",
+      "file": "public/voice/nelly/539b5802.mp3",
+      "source": "qa-q-delegation-ZA",
+      "text": "Multi-site fuel networks use strict attenuated scope across every station. AI agents stay advisory only and can never grant statutory sign-off rights. Site clearances follow our 4-tier escalation ladder with live S-L-A timers. Any Stop-Work lock freezes site release immediately until dual Section 16 point 2 and Health and Safety Rep sign-off."
+    },
+    {
+      "id": "dd433d2e",
+      "file": "public/voice/nelly/dd433d2e.mp3",
+      "source": "qa-general-ZA",
+      "text": "Under DMRE / DFFE | OHSA Act 85 of 1993 | SANS 10089 & SANS 10087 part 1, Service Station Compliance Mini keeps AI coaching separate from deterministic GEAR gates. Critical forecourt hazards, missing Permits to Work, worker Stop-Work locks, and rushed approvals under 3 seconds stay fail-closed. Every decision is sealed into a SHA-256 ledger aligned to I-S-O 45001 and I-S-O 42001."
+    },
+    {
+      "id": "34ff42fe",
+      "file": "public/voice/nelly/34ff42fe.mp3",
+      "source": "tour-ch1-KE",
+      "text": "Welcome to Service Station Compliance Mini. I am Nelly, your Global O-H-S Guru and AI Governance Architect, aligned to EPRA / NEMA / DOSHS / OSHA 2007 (KEBS). Every screen separates AI coaching from deterministic GEAR safety gates under I-S-O 45001 and I-S-O 42001. AI advice can never sign off a statutory clearance. Only deterministic safety checks and authorized Section 16 point 2 human leaders hold sign-off authority."
+    },
+    {
+      "id": "97a330a3",
+      "file": "public/voice/nelly/97a330a3.mp3",
+      "source": "qa-q-hallucination-KE",
+      "text": "To stop AI hallucinations, safety citations never come from guesswork. They come from verified rules tied to OHSA 85 of 1993, SANS 10089 part 3, SANS 10087 part 1, Regulation R 6 3 8, and EPRA / NEMA / DOSHS / OSHA 2007 (KEBS). AI output stays advisory only with statutory sign-off disabled. Deterministic GEAR gates enforce every rule before work proceeds."
+    },
+    {
+      "id": "751e402a",
+      "file": "public/voice/nelly/751e402a.mp3",
+      "source": "qa-general-KE",
+      "text": "Under EPRA / NEMA / DOSHS / OSHA 2007 (KEBS), Service Station Compliance Mini keeps AI coaching separate from deterministic GEAR gates. Critical forecourt hazards, missing Permits to Work, worker Stop-Work locks, and rushed approvals under 3 seconds stay fail-closed. Every decision is sealed into a SHA-256 ledger aligned to I-S-O 45001 and I-S-O 42001."
+    },
+    {
+      "id": "c3e61e13",
+      "file": "public/voice/nelly/c3e61e13.mp3",
+      "source": "tour-ch1-TZ",
+      "text": "Welcome to Service Station Compliance Mini. I am Nelly, your Global O-H-S Guru and AI Governance Architect, aligned to EWURA / NEMC / OSHA Tanzania (TBS). Every screen separates AI coaching from deterministic GEAR safety gates under I-S-O 45001 and I-S-O 42001. AI advice can never sign off a statutory clearance. Only deterministic safety checks and authorized Section 16 point 2 human leaders hold sign-off authority."
+    },
+    {
+      "id": "5192066c",
+      "file": "public/voice/nelly/5192066c.mp3",
+      "source": "qa-q-hallucination-TZ",
+      "text": "To stop AI hallucinations, safety citations never come from guesswork. They come from verified rules tied to OHSA 85 of 1993, SANS 10089 part 3, SANS 10087 part 1, Regulation R 6 3 8, and EWURA / NEMC / OSHA Tanzania (TBS). AI output stays advisory only with statutory sign-off disabled. Deterministic GEAR gates enforce every rule before work proceeds."
+    },
+    {
+      "id": "2aa4e557",
+      "file": "public/voice/nelly/2aa4e557.mp3",
+      "source": "qa-general-TZ",
+      "text": "Under EWURA / NEMC / OSHA Tanzania (TBS), Service Station Compliance Mini keeps AI coaching separate from deterministic GEAR gates. Critical forecourt hazards, missing Permits to Work, worker Stop-Work locks, and rushed approvals under 3 seconds stay fail-closed. Every decision is sealed into a SHA-256 ledger aligned to I-S-O 45001 and I-S-O 42001."
+    },
+    {
+      "id": "c3bfcebc",
+      "file": "public/voice/nelly/c3bfcebc.mp3",
+      "source": "tour-ch1-UG",
+      "text": "Welcome to Service Station Compliance Mini. I am Nelly, your Global O-H-S Guru and AI Governance Architect, aligned to MEMD (Petroleum Supply Dept.) & UNBS / NEMA Uganda / OSH Act 2006 (UNBS). Every screen separates AI coaching from deterministic GEAR safety gates under I-S-O 45001 and I-S-O 42001. AI advice can never sign off a statutory clearance. Only deterministic safety checks and authorized Section 16 point 2 human leaders hold sign-off authority."
+    },
+    {
+      "id": "2cd64889",
+      "file": "public/voice/nelly/2cd64889.mp3",
+      "source": "qa-q-hallucination-UG",
+      "text": "To stop AI hallucinations, safety citations never come from guesswork. They come from verified rules tied to OHSA 85 of 1993, SANS 10089 part 3, SANS 10087 part 1, Regulation R 6 3 8, and MEMD (Petroleum Supply Dept.) & UNBS / NEMA Uganda / OSH Act 2006 (UNBS). AI output stays advisory only with statutory sign-off disabled. Deterministic GEAR gates enforce every rule before work proceeds."
+    },
+    {
+      "id": "ebe2c530",
+      "file": "public/voice/nelly/ebe2c530.mp3",
+      "source": "qa-general-UG",
+      "text": "Under MEMD (Petroleum Supply Dept.) & UNBS / NEMA Uganda / OSH Act 2006 (UNBS), Service Station Compliance Mini keeps AI coaching separate from deterministic GEAR gates. Critical forecourt hazards, missing Permits to Work, worker Stop-Work locks, and rushed approvals under 3 seconds stay fail-closed. Every decision is sealed into a SHA-256 ledger aligned to I-S-O 45001 and I-S-O 42001."
+    },
+    {
+      "id": "ecceef23",
+      "file": "public/voice/nelly/ecceef23.mp3",
+      "source": "tour-ch1-GH",
+      "text": "Welcome to Service Station Compliance Mini. I am Nelly, your Global O-H-S Guru and AI Governance Architect, aligned to NPA (National Petroleum Authority) / EPA Ghana / Factories, Offices & Shops Act 1970 (GSA). Every screen separates AI coaching from deterministic GEAR safety gates under I-S-O 45001 and I-S-O 42001. AI advice can never sign off a statutory clearance. Only deterministic safety checks and authorized Section 16 point 2 human leaders hold sign-off authority."
+    },
+    {
+      "id": "6e3c643c",
+      "file": "public/voice/nelly/6e3c643c.mp3",
+      "source": "qa-q-hallucination-GH",
+      "text": "To stop AI hallucinations, safety citations never come from guesswork. They come from verified rules tied to OHSA 85 of 1993, SANS 10089 part 3, SANS 10087 part 1, Regulation R 6 3 8, and NPA (National Petroleum Authority) / EPA Ghana / Factories, Offices & Shops Act 1970 (GSA). AI output stays advisory only with statutory sign-off disabled. Deterministic GEAR gates enforce every rule before work proceeds."
+    },
+    {
+      "id": "879d9ebb",
+      "file": "public/voice/nelly/879d9ebb.mp3",
+      "source": "qa-general-GH",
+      "text": "Under NPA (National Petroleum Authority) / EPA Ghana / Factories, Offices & Shops Act 1970 (GSA), Service Station Compliance Mini keeps AI coaching separate from deterministic GEAR gates. Critical forecourt hazards, missing Permits to Work, worker Stop-Work locks, and rushed approvals under 3 seconds stay fail-closed. Every decision is sealed into a SHA-256 ledger aligned to I-S-O 45001 and I-S-O 42001."
+    },
+    {
+      "id": "7bfe670f",
+      "file": "public/voice/nelly/7bfe670f.mp3",
+      "source": "training-ohsa-accountability",
+      "text": "SA OHSA 85 of 1993 Statutory Accountability. Module 1 covers South African OHSA 85 of 1993 accountability for forecourt teams. Under Section 8, employers must keep fuel offloading and dispensing safe every day. Under Section 14, every attendant holds protected Stop-Work Authority. No one can punish a worker for pausing an unsafe task. Statutory responsibility flows from the C-E-O under Section 16 point 1 to site leaders under Section 16 point 2. Before outside contractors start pump work, Section 37 requires a signed mandate."
+    },
+    {
+      "id": "f3037f57",
+      "file": "public/voice/nelly/f3037f57.mp3",
+      "source": "training-sans-forecourt-lpg",
+      "text": "SANS 10089, SANS 10087 part 1 & Regulation R638 Forecourt & LPG Safety. Module 2 covers SANS 10089, SANS 10087 part 1 for L-P-G safety, and Regulation R 6 3 8 hygiene. Before a tanker offload starts, always confirm free tank ullage capacity. Connect the earthing and bonding clamp first, then lock the vapour recovery hose. Stage spill kits near the fill point before opening any valve. Under SANS 10087 part 1, keep L-P-G cages ventilated and clear of ignition sources. Under Regulation R 6 3 8, keep fuel handling strictly separate from forecourt food prep."
+    },
+    {
+      "id": "29faf206",
+      "file": "public/voice/nelly/29faf206.mp3",
+      "source": "training-fire-esd-hira",
+      "text": "Fire Marshal, Emergency Shut-Off (ESD) & HIRA Risk Control. Module 3 trains forecourt crews in Fire Marshal response, Emergency Shut-Off action, and HIRA hazard control. If a vehicle pulls away with a nozzle attached, hit the red Emergency Shut-Off immediately. Clear customers upwind and isolate every ignition source right away. Under I-S-O 45001 Clause 8 point 1 point 4, maintenance permits stay fail-closed until three checks pass. You need physical Lock-Out Tag-Out, a gas-free reading below 10 percent L-E-L, and valid contractor medicals."
+    },
+    {
+      "id": "43d607f5",
+      "file": "public/voice/nelly/43d607f5.mp3",
+      "source": "training-ai-governance-popia",
+      "text": "AI Governance, Human Oversight & POPIA Section 71. Module 4 covers AI Governance and POPIA Section 71 human oversight rules. Under I-S-O 42001, Nelly gives helpful advice, yet AI never signs off a safety permit. Deterministic GEAR gates stay fail-closed whenever critical physical checks are incomplete. If someone clicks approve in under 3 seconds, our gate blocks the rubber stamp. Every decision mints a tamper-evident SHA-256 receipt for your audit ledger."
+    }
+  ]
+}

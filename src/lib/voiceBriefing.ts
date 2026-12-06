@@ -2,6 +2,8 @@ import type { ShiftRecon } from "./calc";
 import type { GovernanceCountryCode } from "./governance/standards-authority";
 import type { Lang } from "./types";
 
+export { countryToGovernanceCode, resolveMaleNeuralVoice } from "./tts/neural-voices";
+
 export const NELLY_MALE_PITCH = 0.96;
 
 const LOCALE_PREFERENCE: Record<Lang, string[]> = {
@@ -40,7 +42,7 @@ const COUNTRY_REGIONAL_MALE_HINTS: Record<GovernanceCountryCode, RegExp> = {
 };
 
 const EXCLUDED_FEMALE_NAMES =
-  /\b(ayanda|leah|wanjiku|asilia|ezinne|sonia|libby|maisie|hazel|susan|zira|jenny|aria|michelle|natasha|samantha|victoria|karen|moira|tessa|ava|emma|rehema|thando|adri|female)\b/i;
+  /\b(ayanda|leah|wanjiku|asilia|ezinne|sonia|libby|maisie|hazel|susan|zira|jenny|aria|michelle|natasha|samantha|victoria|karen|moira|tessa|ava|emma|rehema|thando|adri|imani|zuri|tanja|yvette|xiaoxiao|xiaoyi|claire|elena|laura|helena|sabina|hedda|hortense|julie|pauline|female|woman|girl)\b/i;
 
 const WARM_MALE_NEURAL_NAMES =
   /\b(luke|abeo|elimu|chilemba|rafiki|themba|willem|andrew|brian|guy|steffan|christopher|eric|george|daniel|ryan|liam|mark)\b/i;
@@ -146,7 +148,15 @@ export function selectNellyMaleVoice(
   }
 
   const nonFemale = voices.filter((v) => !isExcludedFemaleVoice(v));
-  const pool = nonFemale.length > 0 ? nonFemale : voices;
+  if (nonFemale.length === 0) {
+    return {
+      voice: null,
+      resolvedLocale: targetLocale,
+      matchedLabel: `${targetLocale} (Male Neural Fallback)`,
+      matchQuality: "NEUTRAL_FALLBACK",
+    };
+  }
+  const pool = nonFemale;
 
   // Priority 1: Male regional African voice matching active country/locale
   const localeCandidates = Array.from(

@@ -24,15 +24,15 @@ import {
   COUNTRY_ACCENT_PROFILES,
   DEFAULT_EXECUTIVE_RATE,
   EXECUTIVE_SPEED_PRESETS,
-  loadSpeechVoices,
+  getNeuralVoiceDisplay,
   pauseNarration,
   resolveCountryAccentLocale,
   resumeNarration,
-  selectCountryAuthenticVoice,
   speakWithCountryAccent,
   stopNarration,
 } from "@/lib/governance/voice-narrator";
 import { useStore } from "@/lib/store";
+import type { Lang } from "@/lib/types";
 import { NellySafetyHelmetAvatar } from "./NellySafetyHelmetAvatar";
 
 interface Props {
@@ -46,8 +46,15 @@ export function VoiceGovernanceTour({
   onCountryChange,
   onChapterTrigger,
 }: Props) {
-  const { state: appState } = useStore();
+  const { state: appState, mutate } = useStore();
   const activeLang = appState.settings.lang;
+
+  const setActiveLang = (nextLang: Lang) => {
+    mutate((s) => ({
+      ...s,
+      settings: { ...s.settings, lang: nextLang },
+    }));
+  };
 
   const [collapsed, setCollapsed] = useState(false);
   const [activeChapter, setActiveChapter] = useState<1 | 2 | 3 | 4 | 5>(1);
@@ -58,7 +65,9 @@ export function VoiceGovernanceTour({
   const [caption, setCaption] = useState<string>(
     VOICE_TOUR_CHAPTERS[0].buildNarration(countryCode)
   );
-  const [matchedVoiceLabel, setMatchedVoiceLabel] = useState<string>("");
+  const [matchedVoiceLabel, setMatchedVoiceLabel] = useState<string>(() =>
+    getNeuralVoiceDisplay(countryCode, activeLang)
+  );
 
   // Live Q&A state
   const [questionInput, setQuestionInput] = useState("");
@@ -68,16 +77,8 @@ export function VoiceGovernanceTour({
   const targetLocale = resolveCountryAccentLocale(countryCode, activeLang);
 
   useEffect(() => {
-    let active = true;
-    void loadSpeechVoices().then((voices) => {
-      if (!active) return;
-      const match = selectCountryAuthenticVoice(targetLocale, voices, countryCode);
-      setMatchedVoiceLabel(match.voiceName);
-    });
-    return () => {
-      active = false;
-    };
-  }, [countryCode, targetLocale]);
+    setMatchedVoiceLabel(getNeuralVoiceDisplay(countryCode, activeLang));
+  }, [countryCode, activeLang]);
 
   useEffect(() => {
     return () => {
@@ -205,14 +206,14 @@ export function VoiceGovernanceTour({
           </button>
           <button
             type="button"
+            aria-pressed={muted}
             onClick={() => {
               const next = !muted;
               setMuted(next);
               if (next) handleStop();
             }}
-            className={`btn-ghost min-h-[40px] px-2.5 py-1 text-xs ${
-              muted ? "border-red-400/60 text-red-200" : ""
-            }`}
+            className={`btn-ghost min-h-[40px] px-2.5 py-1 text-xs ${muted ? "border-red-400/60 text-red-200" : ""
+              }`}
             title={muted ? "Unmute voice" : "Mute voice"}
           >
             {muted ? <VolumeX size={14} aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
@@ -230,11 +231,10 @@ export function VoiceGovernanceTour({
                   key={preset.value}
                   type="button"
                   onClick={() => setSpeechRate(preset.value)}
-                  className={`min-h-[34px] rounded-lg px-2 py-1 text-[11px] font-black transition-colors cursor-pointer ${
-                    selected
-                      ? "bg-amber-500 text-slate-950"
-                      : "text-slate-300 hover:text-white"
-                  }`}
+                  className={`min-h-[34px] rounded-lg px-2 py-1 text-[11px] font-black transition-colors cursor-pointer ${selected
+                    ? "bg-amber-500 text-slate-950"
+                    : "text-slate-300 hover:text-white"
+                    }`}
                 >
                   {preset.label}
                 </button>
@@ -256,32 +256,68 @@ export function VoiceGovernanceTour({
       {!collapsed ? (
         <div className="mt-3 space-y-3 border-t border-slate-800 pt-3">
           {/* Active Country & Accent Selector Badge Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-2.5">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-sky-300">
-              <Globe2 size={14} aria-hidden="true" />
-              Country Accent &amp; Statutory Preset:
-            </span>
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Country accent selector">
-              {(Object.keys(COUNTRY_ACCENT_PROFILES) as GovernanceCountryCode[]).map((code) => {
-                const p = COUNTRY_ACCENT_PROFILES[code];
-                const selected = code === countryCode;
+          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-sky-300">
+                <Globe2 size={14} aria-hidden="true" />
+                Country Accent &amp; Statutory Preset:
+              </span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Country accent selector">
+                {(Object.keys(COUNTRY_ACCENT_PROFILES) as GovernanceCountryCode[]).map((code) => {
+                  const p = COUNTRY_ACCENT_PROFILES[code];
+                  const selected = code === countryCode;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        stopNarration();
+                        setIsSpeaking(false);
+                        setIsPaused(false);
+                        if (!p.supportedLangs.some((item) => item.lang === activeLang)) {
+                          setActiveLang(p.supportedLangs[0].lang);
+                        }
+                        setCaption(currentChapterObj.buildNarration(code));
+                        onCountryChange(code);
+                      }}
+                      className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-black transition-colors ${
+                        selected
+                          ? "border-amber-400 bg-amber-500 text-slate-950"
+                          : "border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-400"
+                      }`}
+                    >
+                      {p.badgeText}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-2" role="group" aria-label="Voice language selector">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+                Language / Accent:
+              </span>
+              {profile.supportedLangs.map((item) => {
+                const selected = item.lang === activeLang;
                 return (
                   <button
-                    key={code}
+                    key={item.locale}
                     type="button"
                     aria-pressed={selected}
                     onClick={() => {
                       stopNarration();
                       setIsSpeaking(false);
-                      onCountryChange(code);
+                      setIsPaused(false);
+                      setActiveLang(item.lang);
                     }}
-                    className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-black transition-colors ${
+                    className={`min-h-[32px] rounded-md border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
                       selected
-                        ? "border-amber-400 bg-amber-500 text-slate-950"
-                        : "border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-400"
+                        ? "border-sky-400 bg-[#006097] text-white"
+                        : "border-slate-700 bg-slate-900/90 text-slate-300 hover:border-sky-400"
                     }`}
                   >
-                    {p.badgeText}
+                    {item.label}
                   </button>
                 );
               })}
@@ -301,11 +337,10 @@ export function VoiceGovernanceTour({
                     key={ch.chapter}
                     type="button"
                     onClick={() => void runChapter(ch.chapter)}
-                    className={`min-h-[44px] rounded-xl border px-2.5 py-2 text-left text-xs font-extrabold transition-colors ${
-                      active
-                        ? "border-sky-400 bg-[#006097] text-white shadow"
-                        : "border-slate-700 bg-slate-950/80 text-slate-200 hover:border-sky-400"
-                    }`}
+                    className={`min-h-[44px] rounded-xl border px-2.5 py-2 text-left text-xs font-extrabold transition-colors ${active
+                      ? "border-sky-400 bg-[#006097] text-white shadow"
+                      : "border-slate-700 bg-slate-950/80 text-slate-200 hover:border-sky-400"
+                      }`}
                   >
                     {ch.shortLabel}
                   </button>

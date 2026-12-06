@@ -8,9 +8,11 @@
 
 import type { Lang } from "../types";
 import { NELLY_MALE_PITCH, selectNellyMaleVoice } from "../voiceBriefing";
+import { resolveMaleNeuralVoice } from "../tts/neural-voices";
 import type { GovernanceCountryCode } from "./standards-authority";
 
-export const DEFAULT_EXECUTIVE_RATE = 0.88;
+// 1.0x = exactly as recorded (same pace as the Demo video voiceover)
+export const DEFAULT_EXECUTIVE_RATE = 1.0;
 
 export const EXECUTIVE_SPEED_PRESETS = [
   { value: 0.8, label: "0.80x Calm" },
@@ -25,6 +27,7 @@ export interface CountryAccentProfile {
   defaultEnglishLocale: string;
   badgeText: string;
   supportedLangs: { lang: Lang; locale: string; label: string }[];
+  neuralVoiceId: string;
   elevenLabsVoiceId: string;
 }
 
@@ -34,13 +37,14 @@ export const COUNTRY_ACCENT_PROFILES: Record<GovernanceCountryCode, CountryAccen
     flag: "🇿🇦",
     countryName: "South Africa",
     defaultEnglishLocale: "en-ZA",
-    badgeText: "🇿🇦 South Africa (en-ZA)",
+    badgeText: "🇿🇦 South Africa · en-ZA-LukeNeural (Male)",
     supportedLangs: [
       { lang: "en-ZA", locale: "en-ZA", label: "English (SA)" },
       { lang: "zu", locale: "zu-ZA", label: "isiZulu (zu-ZA)" },
       { lang: "st", locale: "st-ZA", label: "Sesotho (st-ZA)" },
       { lang: "af", locale: "af-ZA", label: "Afrikaans (af-ZA)" },
     ],
+    neuralVoiceId: "en-ZA-LukeNeural",
     elevenLabsVoiceId: "za-forecourt-sentinel-v1",
   },
   KE: {
@@ -48,11 +52,12 @@ export const COUNTRY_ACCENT_PROFILES: Record<GovernanceCountryCode, CountryAccen
     flag: "🇰🇪",
     countryName: "Kenya",
     defaultEnglishLocale: "en-KE",
-    badgeText: "🇰🇪 Kenya (en-KE / sw-KE)",
+    badgeText: "🇰🇪 Kenya · en-KE-ChilembaNeural / sw-KE-RafikiNeural (Male)",
     supportedLangs: [
       { lang: "en-KE", locale: "en-KE", label: "English (Kenya)" },
       { lang: "sw", locale: "sw-KE", label: "Kiswahili (sw-KE)" },
     ],
+    neuralVoiceId: "en-KE-ChilembaNeural",
     elevenLabsVoiceId: "ke-forecourt-sentinel-v1",
   },
   TZ: {
@@ -60,11 +65,12 @@ export const COUNTRY_ACCENT_PROFILES: Record<GovernanceCountryCode, CountryAccen
     flag: "🇹🇿",
     countryName: "Tanzania",
     defaultEnglishLocale: "en-TZ",
-    badgeText: "🇹🇿 Tanzania (en-TZ / sw-TZ)",
+    badgeText: "🇹🇿 Tanzania · en-TZ-ElimuNeural / sw-TZ-DaudiNeural (Male)",
     supportedLangs: [
       { lang: "en-KE", locale: "en-TZ", label: "English (Tanzania)" },
       { lang: "sw", locale: "sw-TZ", label: "Kiswahili (sw-TZ)" },
     ],
+    neuralVoiceId: "en-TZ-ElimuNeural",
     elevenLabsVoiceId: "tz-forecourt-sentinel-v1",
   },
   UG: {
@@ -72,11 +78,12 @@ export const COUNTRY_ACCENT_PROFILES: Record<GovernanceCountryCode, CountryAccen
     flag: "🇺🇬",
     countryName: "Uganda",
     defaultEnglishLocale: "en-UG",
-    badgeText: "🇺🇬 Uganda (en-UG / sw-UG)",
+    badgeText: "🇺🇬 Uganda · en-KE-ChilembaNeural / sw-KE-RafikiNeural (Male)",
     supportedLangs: [
       { lang: "en-KE", locale: "en-UG", label: "English (Uganda)" },
       { lang: "sw", locale: "sw-UG", label: "Kiswahili (sw-UG)" },
     ],
+    neuralVoiceId: "en-KE-ChilembaNeural",
     elevenLabsVoiceId: "ug-forecourt-sentinel-v1",
   },
   GH: {
@@ -84,11 +91,19 @@ export const COUNTRY_ACCENT_PROFILES: Record<GovernanceCountryCode, CountryAccen
     flag: "🇬🇭",
     countryName: "Ghana",
     defaultEnglishLocale: "en-GH",
-    badgeText: "🇬🇭 Ghana (en-GH)",
+    badgeText: "🇬🇭 Ghana · en-NG-AbeoNeural (Male)",
     supportedLangs: [{ lang: "en-GH", locale: "en-GH", label: "English (Ghana)" }],
+    neuralVoiceId: "en-NG-AbeoNeural",
     elevenLabsVoiceId: "gh-forecourt-sentinel-v1",
   },
 };
+
+export function getNeuralVoiceDisplay(
+  countryCode: GovernanceCountryCode,
+  lang?: Lang
+): string {
+  return resolveMaleNeuralVoice(countryCode, lang).displayLabel;
+}
 
 const AFRICAN_FALLBACK_CHAIN: Record<GovernanceCountryCode, string[]> = {
   ZA: ["en-ZA", "zu-ZA", "st-ZA", "af-ZA", "en-KE", "en-NG", "en-TZ", "en-UG", "en-GH"],
@@ -207,18 +222,53 @@ export async function loadSpeechVoices(timeoutMs = 1000): Promise<SpeechSynthesi
 }
 
 let activeAudioEl: HTMLAudioElement | null = null;
+let activeAbortController: AbortController | null = null;
 let narrationSessionId = 0;
 let pendingPauseTimer: number | null = null;
 let isManuallyPaused = false;
 
+const MAX_TTS_CACHE_ENTRIES = 40;
+const ttsAudioUrlCache = new Map<string, string>();
+
+function getCachedTtsUrl(cacheKey: string): string | null {
+  const hit = ttsAudioUrlCache.get(cacheKey);
+  if (!hit) return null;
+  ttsAudioUrlCache.delete(cacheKey);
+  ttsAudioUrlCache.set(cacheKey, hit);
+  return hit;
+}
+
+function setCachedTtsUrl(cacheKey: string, url: string): void {
+  if (ttsAudioUrlCache.has(cacheKey)) {
+    ttsAudioUrlCache.delete(cacheKey);
+  }
+  ttsAudioUrlCache.set(cacheKey, url);
+  if (ttsAudioUrlCache.size > MAX_TTS_CACHE_ENTRIES) {
+    const oldestKey = ttsAudioUrlCache.keys().next().value;
+    if (oldestKey) {
+      const oldestUrl = ttsAudioUrlCache.get(oldestKey);
+      ttsAudioUrlCache.delete(oldestKey);
+      if (oldestUrl && typeof URL !== "undefined") {
+        URL.revokeObjectURL(oldestUrl);
+      }
+    }
+  }
+}
+
 export function stopNarration(): void {
   narrationSessionId += 1;
   isManuallyPaused = false;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
   if (pendingPauseTimer !== null && typeof window !== "undefined") {
     window.clearTimeout(pendingPauseTimer);
     pendingPauseTimer = null;
   }
   if (activeAudioEl) {
+    activeAudioEl.onended = null;
+    activeAudioEl.onerror = null;
     activeAudioEl.pause();
     activeAudioEl.currentTime = 0;
     activeAudioEl = null;
@@ -261,57 +311,139 @@ export async function speakWithCountryAccent(params: {
   onError?: () => void;
 }): Promise<VoiceMatchResult> {
   const targetLocale = resolveCountryAccentLocale(params.countryCode, params.lang);
-  const voices = await loadSpeechVoices();
-  const match = selectCountryAuthenticVoice(targetLocale, voices, params.countryCode);
+  const neural = resolveMaleNeuralVoice(params.countryCode, params.lang);
+  const effectiveRate = params.rate ?? DEFAULT_EXECUTIVE_RATE;
 
   stopNarration();
   const sessionId = narrationSessionId;
 
+  const neuralMatch: VoiceMatchResult = {
+    voice: null,
+    resolvedLocale: neural.locale,
+    voiceName: neural.displayLabel,
+    matchQuality: "EXACT",
+  };
+
   if (params.muted) {
-    params.onStart?.(match);
+    params.onStart?.(neuralMatch);
     params.onEnd?.();
-    return match;
+    return neuralMatch;
   }
 
   const spokenText = normalizeForNaturalSpeech(params.text);
+  if (!spokenText) {
+    params.onEnd?.();
+    return neuralMatch;
+  }
 
-  // Optional ElevenLabs /api/tts hook when explicitly enabled
-  if (process.env.NEXT_PUBLIC_ELEVENLABS_ENABLED === "true") {
+  // Primary engine: Live Edge Neural TTS (/api/tts) with male-only country/language voices (LukeNeural default)
+  if (typeof window !== "undefined" && typeof Audio !== "undefined") {
+    const cacheKey = `${neural.voiceId}|${effectiveRate.toFixed(2)}|${spokenText}`;
     try {
-      const profile = COUNTRY_ACCENT_PROFILES[params.countryCode];
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          text: spokenText,
-          countryCode: params.countryCode,
-          locale: targetLocale,
-          voiceId: profile.elevenLabsVoiceId,
-        }),
-      });
-      if (res.ok && sessionId === narrationSessionId) {
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
+      let audioUrl = getCachedTtsUrl(cacheKey);
+      if (!audioUrl) {
+        const controller = new AbortController();
+        activeAbortController = controller;
+        const res = await fetch("/api/tts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            text: spokenText,
+            countryCode: params.countryCode,
+            lang: params.lang,
+            rate: effectiveRate,
+            voiceId: neural.voiceId,
+          }),
+        });
+        if (activeAbortController === controller) {
+          activeAbortController = null;
+        }
+        if (sessionId !== narrationSessionId) {
+          return neuralMatch;
+        }
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          if (sessionId !== narrationSessionId) {
+            return neuralMatch;
+          }
+          if (buf.byteLength > 256) {
+            const blob = new Blob([buf], { type: "audio/mpeg" });
+            audioUrl = URL.createObjectURL(blob);
+            setCachedTtsUrl(cacheKey, audioUrl);
+          }
+        }
+      }
+
+      if (audioUrl && sessionId === narrationSessionId) {
+        const audio = new Audio(audioUrl);
         activeAudioEl = audio;
-        audio.onended = () => {
-          URL.revokeObjectURL(url);
-          activeAudioEl = null;
-          params.onEnd?.();
-        };
-        audio.onerror = () => {
-          URL.revokeObjectURL(url);
-          activeAudioEl = null;
-          params.onError?.();
-        };
-        params.onStart?.({ ...match, voiceName: `ElevenLabs ${targetLocale}` });
-        await audio.play();
-        return match;
+        const played = await new Promise<boolean>((resolve) => {
+          let settled = false;
+          let hasStarted = false;
+          const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            resolve(ok);
+          };
+          audio.onended = () => {
+            if (activeAudioEl === audio) {
+              activeAudioEl = null;
+            }
+            if (sessionId === narrationSessionId) {
+              params.onEnd?.();
+            }
+          };
+          audio.onerror = () => {
+            if (activeAudioEl === audio) {
+              activeAudioEl = null;
+            }
+            if (!hasStarted) {
+              finish(false);
+            } else if (sessionId === narrationSessionId) {
+              params.onError?.();
+            }
+          };
+          audio
+            .play()
+            .then(() => {
+              if (sessionId !== narrationSessionId) {
+                audio.pause();
+                if (activeAudioEl === audio) {
+                  activeAudioEl = null;
+                }
+                finish(false);
+                return;
+              }
+              hasStarted = true;
+              params.onStart?.(neuralMatch);
+              finish(true);
+            })
+            .catch(() => {
+              if (activeAudioEl === audio) {
+                activeAudioEl = null;
+              }
+              finish(false);
+            });
+        });
+
+        if (played || sessionId !== narrationSessionId) {
+          return neuralMatch;
+        }
       }
     } catch {
-      // Fall through seamlessly to paced browser speechSynthesis
+      if (sessionId !== narrationSessionId) {
+        return neuralMatch;
+      }
+      // Fall through seamlessly to hardened male-only Web Speech synthesis
     }
   }
+
+  const voices = await loadSpeechVoices();
+  if (sessionId !== narrationSessionId) {
+    return neuralMatch;
+  }
+  const match = selectCountryAuthenticVoice(targetLocale, voices, params.countryCode);
 
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
     params.onStart?.(match);
@@ -320,7 +452,6 @@ export async function speakWithCountryAccent(params: {
   }
 
   const sentences = splitIntoBreathSentences(spokenText);
-  const effectiveRate = params.rate ?? DEFAULT_EXECUTIVE_RATE;
   let startedReported = false;
 
   const speakSentenceAt = (index: number) => {

@@ -16,7 +16,8 @@ import {
 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { appendLedger } from "@/lib/ledger";
-import { pickBestVoice } from "@/lib/voiceBriefing";
+import { countryToGovernanceCode } from "@/lib/voiceBriefing";
+import { speakWithCountryAccent, stopNarration } from "@/lib/governance/voice-narrator";
 import { AwarenessCertificateCard } from "@/components/AwarenessCertificateCard";
 import { openDemo } from "@/components/DemoVideo";
 import {
@@ -161,28 +162,31 @@ export default function Training3DPage() {
   }, [trainerOpen]);
 
   const switchMode = (nextMode: Drill3DMode) => {
+    stopNarration();
     setMode(nextMode);
     setStep(0);
     setSignedNotice(null);
   };
 
+  useEffect(() => {
+    return () => {
+      stopNarration();
+    };
+  }, []);
+
   const speakCurrentStep = () => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     const idx = Math.min(step, maxStep - 1);
     const meta = activeSteps[idx];
     const text = waterHazardActive
       ? "Safety warning! Never use a water extinguisher on a Class B fuel fire. Water causes violent boil-over and spreads burning petrol. Switch to 9 kilogram Dry Chemical Powder or CO2."
       : `${meta.title}. ${meta.action}`;
 
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    const { voice } = pickBestVoice(settings.lang, window.speechSynthesis.getVoices());
-    if (voice) {
-      utter.voice = voice;
-      utter.lang = voice.lang;
-    }
-    utter.rate = settings.voiceRate ?? 1.0;
-    window.speechSynthesis.speak(utter);
+    void speakWithCountryAccent({
+      text,
+      countryCode: countryToGovernanceCode(settings.country),
+      lang: settings.lang,
+      rate: settings.voiceRate ?? 0.92,
+    });
   };
 
   const recordCompletion = () => {

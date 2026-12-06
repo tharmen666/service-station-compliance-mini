@@ -3,13 +3,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { Square, Volume2 } from "lucide-react";
 import type { ShiftRecon } from "@/lib/calc";
+import {
+  speakWithCountryAccent,
+  stopNarration,
+} from "@/lib/governance/voice-narrator";
 import { LANGS } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import type { Lang } from "@/lib/types";
 import {
   buildShiftBriefingScript,
-  NELLY_MALE_PITCH,
-  pickBestVoice,
+  countryToGovernanceCode,
+  resolveMaleNeuralVoice,
 } from "@/lib/voiceBriefing";
 
 interface Props {
@@ -22,31 +26,25 @@ export function VoiceBriefingBar({ shiftId, stationName, recon }: Props) {
   const { state, mutate } = useStore();
   const lang = state.settings.lang;
   const rate = state.settings.voiceRate ?? 0.88;
+  const countryCode = countryToGovernanceCode(state.settings.country);
 
   const [supported, setSupported] = useState(false);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [speaking, setSpeaking] = useState(false);
+  const [activeVoiceLabel, setActiveVoiceLabel] = useState<string>("");
 
   useEffect(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    setSupported(true);
-
-    const loadVoices = () => {
-      try {
-        setVoices(window.speechSynthesis.getVoices());
-      } catch {
-        setVoices([]);
-      }
-    };
-    loadVoices();
-    window.speechSynthesis.addEventListener?.("voiceschanged", loadVoices);
+    if (typeof window !== "undefined" && (typeof Audio !== "undefined" || "speechSynthesis" in window)) {
+      setSupported(true);
+    }
     return () => {
-      window.speechSynthesis.removeEventListener?.("voiceschanged", loadVoices);
-      window.speechSynthesis.cancel();
+      stopNarration();
     };
   }, []);
 
-  const matched = useMemo(() => pickBestVoice(lang, voices), [lang, voices]);
+  const neuralVoice = useMemo(
+    () => resolveMaleNeuralVoice(countryCode, lang),
+    [countryCode, lang]
+  );
 
   const setLang = (code: Lang) =>
     mutate((s) => ({ ...s, settings: { ...s.settings, lang: code } }));
@@ -54,10 +52,10 @@ export function VoiceBriefingBar({ shiftId, stationName, recon }: Props) {
   const setRate = (nextRate: number) =>
     mutate((s) => ({ ...s, settings: { ...s.settings, voiceRate: nextRate } }));
 
-  const toggleSpeak = () => {
+  const toggleSpeak = async () => {
     if (!supported) return;
     if (speaking) {
-      window.speechSynthesis.cancel();
+      stopNarration();
       setSpeaking(false);
       return;
     }
@@ -67,20 +65,19 @@ export function VoiceBriefingBar({ shiftId, stationName, recon }: Props) {
       shiftId,
       recon,
     });
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(script);
-    if (matched.voice) {
-      utter.voice = matched.voice;
-      utter.lang = matched.voice.lang;
-    } else {
-      utter.lang = lang;
-    }
-    utter.rate = rate;
-    utter.pitch = NELLY_MALE_PITCH;
-    utter.onend = () => setSpeaking(false);
-    utter.onerror = () => setSpeaking(false);
     setSpeaking(true);
-    window.speechSynthesis.speak(utter);
+    await speakWithCountryAccent({
+      text: script,
+      countryCode,
+      lang,
+      rate,
+      onStart: (match) => {
+        setActiveVoiceLabel(match.voiceName);
+        setSpeaking(true);
+      },
+      onEnd: () => setSpeaking(false),
+      onError: () => setSpeaking(false),
+    });
   };
 
   return (
@@ -125,7 +122,7 @@ export function VoiceBriefingBar({ shiftId, stationName, recon }: Props) {
           type="button"
           className={speaking ? "btn bg-red-600 text-white sm:w-auto" : "btn-accent sm:w-auto"}
           disabled={!supported}
-          onClick={toggleSpeak}
+          onClick={() => void toggleSpeak()}
         >
           {speaking ? (
             <>
@@ -143,10 +140,9 @@ export function VoiceBriefingBar({ shiftId, stationName, recon }: Props) {
 
       <p className="mt-2 text-xs text-slate-400">
         {supported
-          ? `Voice match: ${matched.matchedLabel}`
-          : "Web Speech API voice-over unavailable in this browser environment."}
+          ? `Neural Male Voice: ${speaking && activeVoiceLabel ? activeVoiceLabel : neuralVoice.displayLabel} [${neuralVoice.voiceId}]`
+          : "Audio voice-over unavailable in this browser environment."}
       </p>
     </section>
   );
 }
-
