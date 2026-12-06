@@ -8,6 +8,135 @@ import type {
   Tank,
 } from "./types";
 
+export interface StrappingValidationResult {
+  ok: boolean;
+  code?: "INVALID_STRAPPING_TABLE";
+  errors: string[];
+}
+
+export interface TankBoundsValidationResult {
+  ok: boolean;
+  code?: "INVALID_TANK_BOUNDS";
+  errors: string[];
+}
+
+/**
+ * Validates that a tank strapping/calibration table has strictly increasing dip heights (cm)
+ * and monotonic non-decreasing volumes (litres >= previous litres) with no negative values.
+ */
+export function validateStrappingTable(points: ChartPoint[]): StrappingValidationResult {
+  const errors: string[] = [];
+  if (!Array.isArray(points) || points.length < 2) {
+    return {
+      ok: false,
+      code: "INVALID_STRAPPING_TABLE",
+      errors: [
+        "INVALID_STRAPPING_TABLE: At least 2 calibration points (cm, litres) are required.",
+      ],
+    };
+  }
+
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    if (
+      !pt ||
+      typeof pt.cm !== "number" ||
+      typeof pt.litres !== "number" ||
+      !Number.isFinite(pt.cm) ||
+      !Number.isFinite(pt.litres)
+    ) {
+      errors.push(
+        `INVALID_STRAPPING_TABLE: Row ${i + 1} contains non-numeric dip height (cm) or volume (litres).`
+      );
+      continue;
+    }
+    if (pt.cm < 0 || pt.litres < 0) {
+      errors.push(
+        `INVALID_STRAPPING_TABLE: Row ${i + 1} (${pt.cm} cm -> ${pt.litres} L) cannot contain negative values.`
+      );
+    }
+    if (i > 0) {
+      const prev = points[i - 1];
+      if (pt.cm <= prev.cm) {
+        errors.push(
+          `INVALID_STRAPPING_TABLE: Dip height must strictly increase (row ${i} is ${prev.cm} cm, row ${i + 1} is ${pt.cm} cm).`
+        );
+      }
+      if (pt.litres < prev.litres) {
+        errors.push(
+          `INVALID_STRAPPING_TABLE: Inverted calibration volume at ${pt.cm} cm (${pt.litres} L < previous ${prev.litres} L at ${prev.cm} cm).`
+        );
+      }
+    }
+  }
+
+  return errors.length === 0 ? { ok: true, errors: [] } : { ok: false, code: "INVALID_STRAPPING_TABLE", errors };
+}
+
+/** Validates physical bounds for tank readings (no negative readings, no readings above tank capacity). */
+export function validateTankReadingBounds(
+  tank: Tank,
+  reading: {
+    openingL?: number | null;
+    closingL?: number | null;
+    atgL?: number | null;
+    dipCm?: number | null;
+    waterMm?: number | null;
+    preDropL?: number | null;
+    postDropL?: number | null;
+  }
+): TankBoundsValidationResult {
+  const errors: string[] = [];
+  if (!Number.isFinite(tank.capacityL) || tank.capacityL <= 0) {
+    errors.push(
+      `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) has invalid configured capacity (${tank.capacityL} L).`
+    );
+    return { ok: false, code: "INVALID_TANK_BOUNDS", errors };
+  }
+
+  const checkVolume = (label: string, val: number | null | undefined) => {
+    if (val === undefined || val === null) return;
+    if (!Number.isFinite(val) || val < 0) {
+      errors.push(
+        `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) ${label} cannot be negative (${val} L).`
+      );
+    } else if (val > tank.capacityL) {
+      errors.push(
+        `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) ${label} (${val.toLocaleString()} L) exceeds tank capacity (${tank.capacityL.toLocaleString()} L).`
+      );
+    }
+  };
+
+  checkVolume("opening stock", reading.openingL);
+  checkVolume("closing dip volume", reading.closingL);
+  checkVolume("ATG closing volume", reading.atgL);
+  checkVolume("pre-drop volume", reading.preDropL);
+  checkVolume("post-drop volume", reading.postDropL);
+
+  if (reading.dipCm !== undefined && reading.dipCm !== null) {
+    const limitCm = maxCm(tank);
+    if (!Number.isFinite(reading.dipCm) || reading.dipCm < 0) {
+      errors.push(
+        `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) dip height cannot be negative (${reading.dipCm} cm).`
+      );
+    } else if (limitCm > 0 && reading.dipCm > limitCm) {
+      errors.push(
+        `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) dip height (${reading.dipCm} cm) exceeds tank physical height (${limitCm} cm).`
+      );
+    }
+  }
+
+  if (reading.waterMm !== undefined && reading.waterMm !== null) {
+    if (!Number.isFinite(reading.waterMm) || reading.waterMm < 0) {
+      errors.push(
+        `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) water level cannot be negative (${reading.waterMm} mm).`
+      );
+    }
+  }
+
+  return errors.length === 0 ? { ok: true, errors: [] } : { ok: false, code: "INVALID_TANK_BOUNDS", errors };
+}
+
 /** Horizontal cylinder: litres at a wet dip of hCm (cm). Clamped to 0..diameter. */
 export function geometryLitres(diameterCm: number, lengthCm: number, hCm: number): number {
   const r = diameterCm / 2;
@@ -17,30 +146,63 @@ export function geometryLitres(diameterCm: number, lengthCm: number, hCm: number
   return cm3 / 1000;
 }
 
-/** Linear interpolation on a strapping chart (cm -> litres). Clamped at both ends. */
+/** Linear interpolation on a strapping chart (cm -> litres). Enforces strict monotonicity first. */
 export function tableLitres(points: ChartPoint[], cm: number): number {
-  const p = [...points].sort((a, b) => a.cm - b.cm);
-  if (p.length === 0) return 0;
-  if (cm <= p[0].cm) return p[0].litres;
-  if (cm >= p[p.length - 1].cm) return p[p.length - 1].litres;
-  for (let i = 1; i < p.length; i++) {
-    if (cm <= p[i].cm) {
-      const a = p[i - 1];
-      const b = p[i];
+  if (!Number.isFinite(cm) || cm < 0) {
+    throw new Error(`INVALID_TANK_BOUNDS: Physical dip height (${cm} cm) cannot be negative.`);
+  }
+  const check = validateStrappingTable(points);
+  if (!check.ok) {
+    throw new Error(check.errors[0]);
+  }
+  if (cm <= points[0].cm) return points[0].litres;
+  if (cm >= points[points.length - 1].cm) return points[points.length - 1].litres;
+  for (let i = 1; i < points.length; i++) {
+    if (cm <= points[i].cm) {
+      const a = points[i - 1];
+      const b = points[i];
       const t = (cm - a.cm) / (b.cm - a.cm);
       return a.litres + t * (b.litres - a.litres);
     }
   }
-  return p[p.length - 1].litres;
+  return points[points.length - 1].litres;
 }
 
 export function litresFromCm(tank: Tank, cm: number): number {
+  if (!Number.isFinite(cm) || cm < 0) {
+    throw new Error(
+      `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) dip height (${cm} cm) cannot be negative.`
+    );
+  }
+  const limitCm = maxCm(tank);
+  if (limitCm > 0 && cm > limitCm) {
+    throw new Error(
+      `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) dip height (${cm} cm) exceeds tank max height (${limitCm} cm).`
+    );
+  }
   const c = tank.calibration;
   const raw =
     c.mode === "geometry"
       ? geometryLitres(c.diameterCm, c.lengthCm, cm)
       : tableLitres(c.points, cm);
   return Math.round(raw * 10) / 10;
+}
+
+export function safeLitresFromCm(
+  tank: Tank,
+  cm: number
+):
+  | { ok: true; litres: number }
+  | { ok: false; code: "INVALID_TANK_BOUNDS" | "INVALID_STRAPPING_TABLE"; error: string } {
+  try {
+    return { ok: true, litres: litresFromCm(tank, cm) };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "INVALID_TANK_BOUNDS: Invalid dip reading.";
+    const code = message.includes("INVALID_STRAPPING_TABLE")
+      ? "INVALID_STRAPPING_TABLE"
+      : "INVALID_TANK_BOUNDS";
+    return { ok: false, code, error: message };
+  }
 }
 
 export function maxCm(tank: Tank): number {
@@ -56,26 +218,116 @@ export function geometryCapacityL(tank: Tank): number | null {
   return Math.round(geometryLitres(c.diameterCm, c.lengthCm, c.diameterCm));
 }
 
-/** Parses "cm,litres" lines. Returns points or a list of human-readable errors. */
-export function parseChart(text: string): { points: ChartPoint[]; errors: string[] } {
+/** Parses "cm,litres" lines and validates strict monotonicity. */
+export function parseChart(text: string): {
+  points: ChartPoint[];
+  errors: string[];
+  code?: "INVALID_STRAPPING_TABLE";
+} {
   const points: ChartPoint[] = [];
   const errors: string[] = [];
-  text
+  const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter(Boolean)
-    .forEach((line, i) => {
-      const [cmRaw, lRaw] = line.split(/[,;\t]/).map((s) => s.trim());
-      const cm = Number(cmRaw);
-      const litres = Number(lRaw);
-      if (!Number.isFinite(cm) || !Number.isFinite(litres) || cmRaw === "" || lRaw === undefined) {
-        errors.push(`Line ${i + 1}: expected "cm,litres"`);
-      } else {
-        points.push({ cm, litres });
+    .filter((l) => l && !l.startsWith("#"));
+
+  lines.forEach((line, i) => {
+    const [cmRaw, lRaw] = line.split(/[,;\t]/).map((s) => s.trim());
+    const cm = Number(cmRaw);
+    const litres = Number(lRaw);
+    // Allow optional CSV header row on line 1 (e.g. "cm,litres" or "mm,litres")
+    if (i === 0 && Number.isNaN(cm) && Number.isNaN(litres)) {
+      return;
+    }
+    if (!Number.isFinite(cm) || !Number.isFinite(litres) || cmRaw === "" || lRaw === undefined) {
+      errors.push(`INVALID_STRAPPING_TABLE: Line ${i + 1}: expected numeric "cm,litres".`);
+    } else {
+      points.push({ cm, litres });
+    }
+  });
+
+  const monoCheck = validateStrappingTable(points);
+  if (!monoCheck.ok) {
+    errors.push(...monoCheck.errors);
+  }
+
+  return errors.length > 0
+    ? { points, errors: Array.from(new Set(errors)), code: "INVALID_STRAPPING_TABLE" }
+    : { points, errors: [] };
+}
+
+export function validateShiftBoundsAndCalibrations(
+  shift: Shift,
+  tanks: Tank[]
+): {
+  ok: boolean;
+  code?: "INVALID_TANK_BOUNDS" | "INVALID_STRAPPING_TABLE";
+  boundsErrors: string[];
+  calibrationErrors: string[];
+  errorsByTank: Record<string, string[]>;
+} {
+  const boundsErrors: string[] = [];
+  const calibrationErrors: string[] = [];
+  const errorsByTank: Record<string, string[]> = {};
+
+  for (const tank of tanks) {
+    const tankErrs: string[] = [];
+    if (tank.calibration.mode === "table") {
+      const strap = validateStrappingTable(tank.calibration.points);
+      if (!strap.ok) {
+        strap.errors.forEach((e) => {
+          const msg = `${tank.name}: ${e}`;
+          calibrationErrors.push(msg);
+          tankErrs.push(msg);
+        });
       }
+    }
+
+    const bounds = validateTankReadingBounds(tank, {
+      openingL: shift.openingL?.[tank.id],
+      closingL: shift.closingL?.[tank.id],
+      atgL: shift.atgL?.[tank.id],
+      waterMm: shift.waterMm?.[tank.id],
     });
-  if (points.length < 2) errors.push("At least 2 chart points are required");
-  return { points, errors };
+    if (!bounds.ok) {
+      bounds.errors.forEach((e) => {
+        boundsErrors.push(e);
+        tankErrs.push(e);
+      });
+    }
+
+    const deliveries = shift.deliveries.filter((d) => d.tankId === tank.id);
+    for (const d of deliveries) {
+      const delBounds = validateTankReadingBounds(tank, {
+        preDropL: d.preDropL,
+        postDropL: d.postDropL,
+      });
+      if (!delBounds.ok) {
+        delBounds.errors.forEach((e) => {
+          boundsErrors.push(e);
+          tankErrs.push(e);
+        });
+      }
+    }
+
+    if (tankErrs.length > 0) {
+      errorsByTank[tank.id] = Array.from(new Set(tankErrs));
+    }
+  }
+
+  const all = [...calibrationErrors, ...boundsErrors];
+  return {
+    ok: all.length === 0,
+    code:
+      calibrationErrors.length > 0
+        ? "INVALID_STRAPPING_TABLE"
+        : boundsErrors.length > 0
+          ? "INVALID_TANK_BOUNDS"
+          : undefined,
+    boundsErrors: Array.from(new Set(boundsErrors)),
+    calibrationErrors: Array.from(new Set(calibrationErrors)),
+    errorsByTank,
+  };
 }
 
 export type TriggerId =
@@ -151,6 +403,8 @@ export interface ShiftRecon {
   triggers: WetstockTrigger[];
   cumulativeTrends: CumulativeTankTrend[];
   blockingTriggersCount: number;
+  boundsErrors: string[];
+  calibrationErrors: string[];
 }
 
 /**
@@ -179,10 +433,11 @@ export function normalizeShiftInputs(
     }
 
     const posOverride = shift.posSalesL?.[tank.id];
-    const dispensedL =
-      mode === "HYBRID" && typeof posOverride === "number" && Number.isFinite(posOverride)
-        ? Math.max(0, posOverride)
-        : meterDispensedL;
+    const hasPosOverride =
+      typeof posOverride === "number" &&
+      Number.isFinite(posOverride) &&
+      (posOverride > 0 || (mode === "HYBRID" && posOverride >= 0));
+    const dispensedL = hasPosOverride ? Math.max(0, posOverride) : meterDispensedL;
 
     const manualRaw = shift.closingL?.[tank.id];
     const atgRaw = shift.atgL?.[tank.id];
@@ -200,6 +455,9 @@ export function normalizeShiftInputs(
     } else if (typeof manualRaw === "number" && Number.isFinite(manualRaw)) {
       closingL = manualRaw;
       closingSource = "MANUAL";
+    } else if (typeof atgRaw === "number" && Number.isFinite(atgRaw)) {
+      closingL = atgRaw;
+      closingSource = "ATG";
     }
 
     let waterMm: number | null = null;
@@ -241,10 +499,13 @@ function quickTankVariance(shift: Shift, tank: Tank): number | null {
     .reduce((s, d) => s + (d.postDropL - d.preDropL), 0);
 
   const posOverride = shift.posSalesL?.[tank.id];
-  const dispensedL =
-    mode === "HYBRID" && typeof posOverride === "number" && Number.isFinite(posOverride)
-      ? Math.max(0, posOverride)
-      : shift.meters
+  const hasPosOverride =
+    typeof posOverride === "number" &&
+    Number.isFinite(posOverride) &&
+    (posOverride > 0 || (mode === "HYBRID" && posOverride >= 0));
+  const dispensedL = hasPosOverride
+    ? Math.max(0, posOverride)
+    : shift.meters
         .filter((m) => m.tankId === tank.id && m.close >= m.open)
         .reduce((s, m) => s + (m.close - m.open), 0);
 
@@ -262,8 +523,14 @@ export function computeShiftRecon(
   tanks: Tank[],
   settings: Settings,
   allShifts: Shift[] = [],
-  dips: DipReading[] = []
+  dips: DipReading[] = [],
+  options?: { strict?: boolean }
 ): ShiftRecon {
+  const preCheck = validateShiftBoundsAndCalibrations(shift, tanks);
+  if (options?.strict && !preCheck.ok) {
+    throw new Error(preCheck.calibrationErrors[0] ?? preCheck.boundsErrors[0]);
+  }
+
   const gaugingMode: GaugingMode = shift.gaugingMode ?? "MANUAL";
   const normalized = normalizeShiftInputs(shift, tanks, dips);
   const reasons: string[] = [];
@@ -275,7 +542,8 @@ export function computeShiftRecon(
 
   const tankRecons: TankRecon[] = tanks.map((tank) => {
     const norm = normalized[tank.id];
-    const flags: string[] = [...norm.meterFlags];
+    const tankValidationErrs = preCheck.errorsByTank[tank.id] ?? [];
+    const flags: string[] = [...tankValidationErrs, ...norm.meterFlags];
     const deliveries = shift.deliveries.filter((d) => d.tankId === tank.id);
 
     for (const d of deliveries) {
@@ -306,7 +574,8 @@ export function computeShiftRecon(
 
     const price = shift.prices[tank.id] ?? 0;
     const theoreticalL = norm.openingL + norm.deliveredL - norm.dispensedL;
-    const closingL = norm.closingL;
+    const hasHardValidationErr = tankValidationErrs.length > 0;
+    const closingL = hasHardValidationErr ? null : norm.closingL;
     const varianceL = closingL === null ? null : closingL - theoreticalL;
 
     const baseVolumeForPct = norm.dispensedL > 0 ? norm.dispensedL : norm.openingL + norm.deliveredL;
@@ -333,7 +602,7 @@ export function computeShiftRecon(
     if (valBreach) {
       reasons.push(`${tank.name}: variance value exceeds ${settings.currency} ${threshold.toLocaleString()}`);
     }
-    flags.forEach((f) => reasons.push(`${tank.name}: ${f}`));
+    flags.forEach((f) => reasons.push(f.startsWith(tank.name) || f.startsWith("INVALID_") ? f : `${tank.name}: ${f}`));
 
     return {
       tankId: tank.id,
@@ -351,7 +620,7 @@ export function computeShiftRecon(
       price,
       varianceValue,
       waterMm: norm.waterMm,
-      flags,
+      flags: Array.from(new Set(flags)),
       locked,
     };
   });
@@ -368,28 +637,34 @@ export function computeShiftRecon(
     (a, b) => Math.abs(b.variancePct ?? 0) - Math.abs(a.variancePct ?? 0)
   )[0];
 
+  const hasHardValidationError = preCheck.boundsErrors.length > 0 || preCheck.calibrationErrors.length > 0;
   const trigger1: WetstockTrigger = {
     id: "SINGLE_SHIFT_VARIANCE",
     number: 1,
     title: "Single-Shift Variance Breach",
-    status:
-      enteredTanks.length === 0
+    status: hasHardValidationError
+      ? "BREACH"
+      : enteredTanks.length === 0
         ? "PENDING"
         : varianceBreachTanks.length > 0
           ? "BREACH"
           : "PASS",
-    blocksClose: varianceBreachTanks.length > 0,
-    metric:
-      enteredTanks.length === 0
+    blocksClose: hasHardValidationError || varianceBreachTanks.length > 0,
+    metric: hasHardValidationError
+      ? "Data Guardrail Blocked"
+      : enteredTanks.length === 0
         ? "Awaiting closing read"
         : `Peak ${worstVarianceTank.variancePct! >= 0 ? "+" : ""}${worstVarianceTank.variancePct!.toFixed(2)}% (limit ±${settings.volumetricTolPct.toFixed(2)}%)`,
-    detail:
-      enteredTanks.length === 0
+    detail: hasHardValidationError
+      ? [...preCheck.calibrationErrors, ...preCheck.boundsErrors][0]
+      : enteredTanks.length === 0
         ? "Enter physical dipstick or ATG closing volumes to evaluate ±0.50% tolerance."
         : varianceBreachTanks.length > 0
           ? `${varianceBreachTanks.length} tank(s) exceeded ±${settings.volumetricTolPct.toFixed(2)}% / currency threshold.`
           : `All ${enteredTanks.length} measured tank(s) within ±${settings.volumetricTolPct.toFixed(2)}% volumetric tolerance.`,
-    affectedTanks: varianceBreachTanks.map((r) => tanks.find((t) => t.id === r.tankId)?.name ?? r.tankId),
+    affectedTanks: hasHardValidationError
+      ? Object.keys(preCheck.errorsByTank).map((id) => tanks.find((t) => t.id === id)?.name ?? id)
+      : varianceBreachTanks.map((r) => tanks.find((t) => t.id === r.tankId)?.name ?? r.tankId),
   };
 
   // Trigger 2: Cumulative Multi-Shift Loss Trend (rolling history across closed shifts + current)
@@ -564,9 +839,11 @@ export function computeShiftRecon(
     cashThreshold: threshold,
     reasons,
     locked: reasons.length > 0,
-    allClosingEntered: tankRecons.every((t) => t.closingL !== null),
+    allClosingEntered: !hasHardValidationError && tankRecons.every((t) => t.closingL !== null),
     triggers,
     cumulativeTrends,
     blockingTriggersCount,
+    boundsErrors: preCheck.boundsErrors,
+    calibrationErrors: preCheck.calibrationErrors,
   };
 }

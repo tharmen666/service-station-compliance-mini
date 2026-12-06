@@ -8,12 +8,14 @@ import { appendLedger } from "@/lib/ledger";
 import {
   buildErpCsv,
   buildShiftAuditJson,
+  buildSampleAtgJson,
+  buildSampleCsv,
+  buildSamplePosJson,
   buildWebhookPayload,
+  mergeShiftImportPatch,
   parseInboundPayload,
-  SAMPLE_ATG_JSON,
-  SAMPLE_CSV,
-  SAMPLE_POS_JSON,
 } from "@/lib/integrationPayloads";
+import { mergeRecordedWaybills } from "@/lib/wetstockAudit";
 import { Alert } from "@/components/ui";
 
 function downloadText(filename: string, content: string, mime: string) {
@@ -31,7 +33,7 @@ export function IntegrationHubPanel({ compact = false }: { compact?: boolean }) 
   const { settings, tanks, shifts, dips, ledger } = state;
   const activeShift = shifts.find((s) => s.status !== "CLOSED") ?? shifts[shifts.length - 1] ?? null;
 
-  const [payloadInput, setPayloadInput] = useState<string>(SAMPLE_ATG_JSON);
+  const [payloadInput, setPayloadInput] = useState<string>(() => buildSampleAtgJson(settings.siteCode));
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [showWebhookPreview, setShowWebhookPreview] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; lines: string[] } | null>(null);
@@ -68,14 +70,49 @@ export function IntegrationHubPanel({ compact = false }: { compact?: boolean }) 
   };
 
   const applyPayload = (raw: string) => {
-    const res = parseInboundPayload(raw, tanks, activeShift);
+    const res = parseInboundPayload(raw, tanks, activeShift, {
+      expectedSiteCode: settings.siteCode,
+      recordedWaybills: state.recordedWaybills,
+    });
     if (!res.ok) {
       setImportFeedback({ ok: false, lines: res.errors });
+      mutate((s) => ({
+        ...s,
+        ledger: appendLedger(
+          s.ledger,
+          s.settings.role,
+          "IMPORT_REJECTED",
+          `${res.code ?? "INVALID_PAYLOAD"}: payload rejected for shift ${activeShift.id}`,
+          { shiftId: activeShift.id, code: res.code, errors: res.errors }
+        ),
+      }));
       return;
     }
-    mutate((s) => ({
+    mutate((s) => {
+      const nextWaybills = mergeRecordedWaybills(s.recordedWaybills, res.newWaybills);
+      const nextShifts = s.shifts.map((x) =>
+        x.id === activeShift.id ? mergeShiftImportPatch(x, res.patch) : x
+      );
+      return {
       ...s,
-      shifts: s.shifts.map((x) => (x.id === activeShift.id ? { ...x, ...res.patch } : x)),
+      shifts: nextShifts,
+      recordedWaybills: nextWaybills,
+      siteDataById: {
+        ...s.siteDataById,
+        [s.activeSiteId]: {
+          ...(s.siteDataById[s.activeSiteId] ?? {
+            tanks: s.tanks,
+            nozzles: s.nozzles,
+            dips: s.dips,
+            tickets: s.tickets,
+            completedDrills: s.completedDrills,
+            trainingSignoffs: s.trainingSignoffs,
+            ohsChecklistMarks: s.ohsChecklistMarks,
+          }),
+          shifts: nextShifts,
+          recordedWaybills: nextWaybills,
+        },
+      },
       ledger: appendLedger(
         s.ledger,
         s.settings.role,
@@ -83,7 +120,8 @@ export function IntegrationHubPanel({ compact = false }: { compact?: boolean }) 
         `Ingested ${res.detectedMode} payload into shift ${activeShift.id} (${res.summary.length} field updates)`,
         { shiftId: activeShift.id, detectedMode: res.detectedMode, summary: res.summary }
       ),
-    }));
+      };
+    });
     setImportFeedback({
       ok: true,
       lines: [`Applied in ${res.detectedMode} mode: ${res.summary.join(" · ")}`],
@@ -158,21 +196,21 @@ export function IntegrationHubPanel({ compact = false }: { compact?: boolean }) 
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
-              onClick={() => setPayloadInput(SAMPLE_ATG_JSON)}
+              onClick={() => setPayloadInput(buildSampleAtgJson(settings.siteCode))}
               className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-200 hover:border-amber-400"
             >
               Sample ATG JSON
             </button>
             <button
               type="button"
-              onClick={() => setPayloadInput(SAMPLE_POS_JSON)}
+              onClick={() => setPayloadInput(buildSamplePosJson(settings.siteCode))}
               className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-200 hover:border-amber-400"
             >
               Sample POS JSON
             </button>
             <button
               type="button"
-              onClick={() => setPayloadInput(SAMPLE_CSV)}
+              onClick={() => setPayloadInput(buildSampleCsv(settings.siteCode))}
               className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-200 hover:border-amber-400"
             >
               Sample CSV

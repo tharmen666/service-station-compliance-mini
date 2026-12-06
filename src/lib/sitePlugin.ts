@@ -553,6 +553,8 @@ export function buildSiteOperationalData(site: SiteProfile): SiteOperationalData
     completedDrills: {},
     trainingSignoffs: [],
     ohsChecklistMarks: {},
+    recordedWaybills: [],
+    varianceInvestigations: [],
   };
 }
 

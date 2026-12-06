@@ -1,5 +1,6 @@
 import { appendLedger } from "./ledger";
 import { sha256Hex } from "./sha256";
+import { seedRecordedWaybillsFromShifts } from "./wetstockAudit";
 import type {
   AppState,
   NozzleMeter,
@@ -222,15 +223,20 @@ export function buildSampleState(): AppState {
     },
   ];
 
+  const shifts = [historicalShift1, closedShift, openShift];
+  const recordedWaybills = seedRecordedWaybillsFromShifts(SETTINGS.siteCode, shifts);
+
   const defaultSiteData: SiteOperationalData = {
     tanks: TANKS,
     nozzles: DEFAULT_NOZZLES,
     dips: initialDips,
-    shifts: [historicalShift1, closedShift, openShift],
+    shifts,
     tickets: [],
     completedDrills: {},
     trainingSignoffs: [],
     ohsChecklistMarks: {},
+    recordedWaybills,
+    varianceInvestigations: [],
   };
 
   return {
@@ -250,5 +256,7 @@ export function buildSampleState(): AppState {
     completedDrills: defaultSiteData.completedDrills,
     trainingSignoffs: defaultSiteData.trainingSignoffs,
     ohsChecklistMarks: defaultSiteData.ohsChecklistMarks,
+    recordedWaybills,
+    varianceInvestigations: [],
   };
 }

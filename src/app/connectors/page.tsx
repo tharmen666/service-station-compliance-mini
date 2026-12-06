@@ -85,16 +85,30 @@ export default function ConnectorsPage() {
     const idxT = header.indexOf("tank_id");
     const idxD = header.indexOf("date");
     const idxL = header.indexOf("closing_l");
+    const idxS = header.findIndex((h) => h === "station_id" || h === "site_code");
     if (idxT < 0 || idxD < 0 || idxL < 0) errs.push("Header must include tank_id, date, closing_l");
     lines.slice(1).forEach((line, i) => {
       const c = line.split(",").map((x) => x.trim());
+      if (idxS >= 0 && c[idxS] && c[idxS].toUpperCase() !== siteCode.toUpperCase()) {
+        errs.push(
+          `STATION_ID_MISMATCH: Row ${i + 2} is tagged for station "${c[idxS]}" but the active station is "${siteCode}".`
+        );
+        return;
+      }
       const closingL = Number(c[idxL]);
+      const tank = state.tanks.find((tk) => tk.id.toUpperCase() === (c[idxT] ?? "").toUpperCase());
       if (!c[idxT]) errs.push(`Row ${i + 2}: tank_id missing`);
-      if (!Number.isFinite(closingL) || closingL < 0) errs.push(`Row ${i + 2}: closing_l must be a number >= 0`);
-      else out.push({ tankId: c[idxT], closingL, date: c[idxD] });
+      if (!Number.isFinite(closingL) || closingL < 0) {
+        errs.push(`INVALID_TANK_BOUNDS: Row ${i + 2}: closing_l must be a number >= 0`);
+      } else if (tank && closingL > tank.capacityL) {
+        errs.push(
+          `INVALID_TANK_BOUNDS: Row ${i + 2}: closing_l (${closingL} L) exceeds ${tank.name} capacity (${tank.capacityL} L)`
+        );
+      } else out.push({ tankId: c[idxT], closingL, date: c[idxD] });
     });
+    // Hard block: never show partial rows from a file that failed station or bounds checks
     setCsvErrors(errs);
-    setCsvRows(out);
+    setCsvRows(errs.some((e) => e.startsWith("STATION_ID_MISMATCH") || e.startsWith("INVALID_TANK_BOUNDS")) ? [] : out);
   };
 
   const raiseTicket = async () => {

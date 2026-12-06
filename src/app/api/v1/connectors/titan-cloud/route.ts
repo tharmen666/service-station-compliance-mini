@@ -12,8 +12,21 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ status: "rejected", errors: ["Body must be valid JSON"] }, { status: 400 });
   }
-  const result = validateTitan(body);
-  if (!result.ok) return NextResponse.json({ status: "rejected", errors: result.errors }, { status: 422 });
+  const expectedSiteCode =
+    req.headers.get("x-site-code") ??
+    req.headers.get("x-station-id") ??
+    (typeof body === "object" && body !== null && "expectedSiteCode" in body
+      ? String((body as { expectedSiteCode?: unknown }).expectedSiteCode ?? "")
+      : undefined);
+  const result = validateTitan(body, {
+    expectedSiteCode: expectedSiteCode?.trim() || undefined,
+  });
+  if (!result.ok) {
+    return NextResponse.json(
+      { status: "rejected", code: result.code ?? "INVALID_PAYLOAD", errors: result.errors },
+      { status: 422 }
+    );
+  }
   return NextResponse.json({ status: "accepted", received: result.value }, { status: 202 });
 }
 

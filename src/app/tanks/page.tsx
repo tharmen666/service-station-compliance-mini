@@ -3,7 +3,13 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, Save } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { litresFromCm, maxCm, parseChart, geometryCapacityL } from "@/lib/calc";
+import {
+  maxCm,
+  parseChart,
+  geometryCapacityL,
+  safeLitresFromCm,
+  validateStrappingTable,
+} from "@/lib/calc";
 import { appendLedger } from "@/lib/ledger";
 import { Alert, Card, DipstickField, NumberField, PageHeader, fmt, useT } from "@/components/ui";
 import type { Calibration, DipstickType, Tank } from "@/lib/types";
@@ -24,13 +30,19 @@ export default function TanksPage() {
   const waterMmNum = waterMm === "" ? null : Number(waterMm);
   const waterCmNum = waterMmNum !== null && Number.isFinite(waterMmNum) ? waterMmNum / 10 : null;
 
-  const litres = useMemo(() => (tank ? litresFromCm(tank, cm) : 0), [tank, cm]);
-  const waterLitres = useMemo(
-    () => (tank && waterCmNum !== null ? litresFromCm(tank, waterCmNum) : null),
+  const dipResult = useMemo(() => (tank ? safeLitresFromCm(tank, cm) : null), [tank, cm]);
+  const litres = dipResult && dipResult.ok ? dipResult.litres : 0;
+  const waterResult = useMemo(
+    () => (tank && waterCmNum !== null ? safeLitresFromCm(tank, waterCmNum) : null),
     [tank, waterCmNum]
   );
+  const waterLitres = waterResult && waterResult.ok ? waterResult.litres : null;
+  const waterNegative = waterMmNum !== null && (!Number.isFinite(waterMmNum) || waterMmNum < 0);
   const limit = tank ? maxCm(tank) : 0;
-  const outOfRange = tank ? cm < 0 || cm > limit : false;
+  const strapCheck =
+    tank && tank.calibration.mode === "table" ? validateStrappingTable(tank.calibration.points) : null;
+  const dipError = dipResult && !dipResult.ok ? dipResult.error : null;
+  const outOfRange = !tank || Boolean(dipError) || waterNegative || (strapCheck !== null && !strapCheck.ok);
 
   const recordDip = () => {
     if (!tank || outOfRange) return;
@@ -115,7 +127,14 @@ export default function TanksPage() {
             step="0.1"
             hint={`0 – ${limit} cm`}
           />
-          {outOfRange ? <Alert tone="danger">0 – {limit} cm</Alert> : null}
+          {dipError ? (
+            <div data-testid="dip-bounds-error">
+              <Alert tone="danger">{dipError}</Alert>
+            </div>
+          ) : null}
+          {strapCheck && !strapCheck.ok ? (
+            <Alert tone="danger">{strapCheck.errors.join(" · ")}</Alert>
+          ) : null}
 
           <label className="block">
             <span className="label">{t("waterMm")} (optional)</span>
@@ -131,6 +150,11 @@ export default function TanksPage() {
             />
           </label>
 
+          {waterNegative ? (
+            <Alert tone="danger">
+              INVALID_TANK_BOUNDS: Water level cannot be negative ({waterMmNum} mm).
+            </Alert>
+          ) : null}
           {waterMmNum !== null && waterMmNum > waterThresholdMm ? (
             <Alert tone="danger">
               Trigger 3 Water Ingress Alert: {waterMmNum} mm exceeds {waterThresholdMm} mm safe threshold.
@@ -153,7 +177,7 @@ export default function TanksPage() {
             type="button"
             className="btn w-full"
             onClick={recordDip}
-            disabled={!tank || outOfRange}
+            disabled={outOfRange}
           >
             <Save size={20} aria-hidden="true" />
             {t("recordDip")}
@@ -200,6 +224,8 @@ function CalibrationEditor({
       : "0,0\n100,30000"
   );
   const [errors, setErrors] = useState<string[]>([]);
+  const liveChart = mode === "table" ? parseChart(chartText) : null;
+  const liveChartErrors = liveChart ? liveChart.errors : [];
 
   const draft: Tank = {
     ...tank,
@@ -251,6 +277,7 @@ function CalibrationEditor({
           <span className="label">Chart (one &quot;cm,litres&quot; per line)</span>
           <textarea
             className="field min-h-[160px] font-mono text-base"
+            data-testid="strapping-chart-textarea"
             value={chartText}
             onChange={(e) => setChartText(e.target.value)}
           />
@@ -262,13 +289,21 @@ function CalibrationEditor({
           {capacityText}: {fmt(geo, 0)} L
         </Alert>
       ) : null}
-      {errors.length ? (
-        <Alert tone="danger">
-          {t("chartErrors")}: {errors.join("; ")}
-        </Alert>
+      {errors.length || liveChartErrors.length ? (
+        <div data-testid="calibration-errors">
+          <Alert tone="danger">
+            {t("chartErrors")}: {Array.from(new Set([...errors, ...liveChartErrors])).join("; ")}
+          </Alert>
+        </div>
       ) : null}
 
-      <button type="button" className="btn-ghost w-full" onClick={save}>
+      <button
+        type="button"
+        className="btn-ghost w-full"
+        data-testid="save-calibration-btn"
+        onClick={save}
+        disabled={liveChartErrors.length > 0}
+      >
         <Save size={20} aria-hidden="true" />
         {t("save")}
       </button>

@@ -5,6 +5,7 @@ import { appendLedger } from "./ledger";
 import { buildSampleState, DEFAULT_SITE_PROFILE, SETTINGS } from "./sample";
 import { buildSiteOperationalData, syncOperationalDataToAssetCounts } from "./sitePlugin";
 import { CURRENCY_BY_COUNTRY } from "./statutory";
+import { mergeRecordedWaybills, seedRecordedWaybillsFromShifts } from "./wetstockAudit";
 import type {
   AppState,
   Lang,
@@ -61,6 +62,8 @@ function snapshotActiveSiteData(s: AppState): SiteOperationalData {
     completedDrills: s.completedDrills,
     trainingSignoffs: s.trainingSignoffs,
     ohsChecklistMarks: s.ohsChecklistMarks ?? {},
+    recordedWaybills: s.recordedWaybills ?? [],
+    varianceInvestigations: s.varianceInvestigations ?? [],
   };
 }
 
@@ -141,6 +144,13 @@ function migrateState(parsed: AppState): AppState {
     : sites[0].id;
 
   const ohsChecklistMarks = parsed.ohsChecklistMarks ?? {};
+  const recordedWaybills = mergeRecordedWaybills(
+    parsed.recordedWaybills,
+    seedRecordedWaybillsFromShifts(mergedSettings.siteCode, migratedShifts)
+  );
+  const varianceInvestigations = Array.isArray(parsed.varianceInvestigations)
+    ? parsed.varianceInvestigations
+    : [];
 
   const currentOpData: SiteOperationalData = {
     tanks: parsed.tanks,
@@ -151,6 +161,8 @@ function migrateState(parsed: AppState): AppState {
     completedDrills: parsed.completedDrills ?? {},
     trainingSignoffs: Array.isArray(parsed.trainingSignoffs) ? parsed.trainingSignoffs : [],
     ohsChecklistMarks,
+    recordedWaybills,
+    varianceInvestigations,
   };
 
   const siteDataById: Record<string, SiteOperationalData> = {
@@ -166,6 +178,8 @@ function migrateState(parsed: AppState): AppState {
     settings: mergedSettings,
     shifts: migratedShifts,
     ohsChecklistMarks,
+    recordedWaybills,
+    varianceInvestigations,
   };
 }
 
@@ -262,6 +276,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         completedDrills: nextOp.completedDrills,
         trainingSignoffs: nextOp.trainingSignoffs,
         ohsChecklistMarks: nextOp.ohsChecklistMarks,
+        recordedWaybills: nextOp.recordedWaybills ?? prev.recordedWaybills ?? [],
+        varianceInvestigations: nextOp.varianceInvestigations ?? prev.varianceInvestigations ?? [],
         siteDataById: {
           ...prev.siteDataById,
           [updatedProfile.id]: nextOp,
@@ -298,6 +314,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         completedDrills: nextOp.completedDrills,
         trainingSignoffs: nextOp.trainingSignoffs,
         ohsChecklistMarks: nextOp.ohsChecklistMarks,
+        recordedWaybills:
+          nextOp.recordedWaybills ?? seedRecordedWaybillsFromShifts(target.siteCode, nextOp.shifts),
+        varianceInvestigations: nextOp.varianceInvestigations ?? [],
         siteDataById: {
           ...prev.siteDataById,
           [prev.activeSiteId]: savedCurrent,
@@ -359,6 +378,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         completedDrills: activeOp.completedDrills,
         trainingSignoffs: activeOp.trainingSignoffs,
         ohsChecklistMarks: activeOp.ohsChecklistMarks,
+        recordedWaybills: activeOp.recordedWaybills ?? [],
+        varianceInvestigations: activeOp.varianceInvestigations ?? [],
         ledger: appendLedger(
           prev.ledger,
           prev.settings.role,
@@ -410,6 +431,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         completedDrills: nextOp.completedDrills,
         trainingSignoffs: nextOp.trainingSignoffs,
         ohsChecklistMarks: nextOp.ohsChecklistMarks,
+        recordedWaybills: nextOp.recordedWaybills ?? [],
+        varianceInvestigations: nextOp.varianceInvestigations ?? [],
       };
     });
   }, []);

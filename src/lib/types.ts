@@ -7,6 +7,7 @@ export type ShiftStatus = "OPEN" | "LOCKED" | "CLOSED";
 export type DipstickType = "wooden" | "aluminium";
 export type GaugingMode = "MANUAL" | "HYBRID" | "ATG";
 export type OhsChecklistStatus = "OK" | "NOT_OK" | "NA";
+export type InvestigationFollowUpStatus = "NONE" | "OPEN_INVESTIGATION" | "RESOLVED";
 
 export type InvestigationCause =
   | "CALIBRATION_DRIFT"
@@ -89,8 +90,50 @@ export interface Shift {
   } | null;
   prices: Record<string, number>;
   cash: { cash: number; mobileMoney: number; card: number };
-  investigation: { cause: InvestigationCause; note: string; role: Role; ts: string } | null;
+  investigation: {
+    cause: InvestigationCause;
+    note: string;
+    role: Role;
+    ts: string;
+    assignedOwner?: string;
+    followUpStatus?: InvestigationFollowUpStatus;
+  } | null;
   signOff: { name: string; supervisorId?: string; role: Role; ts: string; hash?: string } | null;
+}
+
+export interface RecordedWaybillEntry {
+  key: string; // SITE_CODE::WAYBILL_NO (uppercase)
+  siteCode: string;
+  waybillNo: string;
+  shiftId: string;
+  tankId: string;
+  deliveredL: number;
+  recordedAt: string;
+}
+
+export interface VarianceAuditRecord {
+  id: string;
+  siteCode: string;
+  shiftId: string;
+  handoverClosedAt: string;
+  handoverClosedBy: string;
+  handoverSupervisorId?: string;
+  eventType: "SHIFT_HANDOVER_CLOSED_CLEAN" | "VARIANCE_OPEN_INVESTIGATION" | "VARIANCE_RESOLVED";
+  assignedOwner: string;
+  varianceLitres: number;
+  varianceValue: number;
+  currency: Currency;
+  followUpStatus: InvestigationFollowUpStatus;
+  preliminaryCause?: InvestigationCause;
+  preliminaryNote?: string;
+  sha256Seal: string;
+  resolvedBySupervisor?: string;
+  resolvedSupervisorId?: string;
+  resolvedSupervisorRole?: Role;
+  resolvedAt?: string;
+  resolutionRootCause?: InvestigationCause;
+  correctiveAction?: string;
+  resolutionHash?: string;
 }
 
 export interface LedgerEntry {
@@ -137,6 +180,8 @@ export interface SiteOperationalData {
   completedDrills: Record<string, boolean>;
   trainingSignoffs: string[];
   ohsChecklistMarks: Record<string, Record<string, OhsChecklistStatus>>;
+  recordedWaybills?: RecordedWaybillEntry[];
+  varianceInvestigations?: VarianceAuditRecord[];
 }
 
 export interface Settings {
@@ -175,4 +220,6 @@ export interface AppState {
   completedDrills: Record<string, boolean>;
   trainingSignoffs: string[];
   ohsChecklistMarks: Record<string, Record<string, OhsChecklistStatus>>;
+  recordedWaybills: RecordedWaybillEntry[];
+  varianceInvestigations: VarianceAuditRecord[];
 }
