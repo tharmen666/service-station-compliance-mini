@@ -253,6 +253,7 @@ export const SAMPLE_CSV = buildSampleCsv("KE-PILOT-01");
 export type GuardrailErrorCode =
   | "STATION_ID_MISMATCH"
   | "DUPLICATE_WAYBILL"
+  | "WAYBILL_REQUIRED"
   | "INVALID_TANK_BOUNDS"
   | "INVALID_STRAPPING_TABLE"
   | "INVALID_PAYLOAD";
@@ -595,7 +596,7 @@ export function parseInboundPayload(
         recordedWaybills: [...recordedWaybills, ...newWaybills],
       });
       if (!dupCheck.ok) {
-        return { ok: false, code: "DUPLICATE_WAYBILL", errors: [dupCheck.error] };
+        return { ok: false, code: dupCheck.code, errors: [dupCheck.error] };
       }
 
       const expectedDrop =
@@ -833,6 +834,15 @@ export function parseInboundPayload(
       if (!delBounds.ok) {
         return { ok: false, code: "INVALID_TANK_BOUNDS", errors: delBounds.errors };
       }
+      if (postDropL < preDropL) {
+        return {
+          ok: false,
+          code: "INVALID_TANK_BOUNDS",
+          errors: [
+            `INVALID_TANK_BOUNDS: ${tank.name} delivery post-drop (${postDropL} L) cannot be less than pre-drop (${preDropL} L).`,
+          ],
+        };
+      }
 
       const dupCheck = validateWaybillUniqueness({
         siteCode: expectedSite || commentSite || "DEFAULT",
@@ -845,7 +855,7 @@ export function parseInboundPayload(
         recordedWaybills: [...recordedWaybills, ...newWaybills],
       });
       if (!dupCheck.ok) {
-        return { ok: false, code: "DUPLICATE_WAYBILL", errors: [dupCheck.error] };
+        return { ok: false, code: dupCheck.code, errors: [dupCheck.error] };
       }
 
       const expectedDrop = delL > 0 ? delL : postDropL - preDropL;

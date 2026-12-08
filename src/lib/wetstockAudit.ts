@@ -70,9 +70,16 @@ export function validateWaybillUniqueness(params: {
   postDropL: number;
   existingShiftDeliveries: Delivery[];
   recordedWaybills: RecordedWaybillEntry[];
-}): { ok: true; key: string } | { ok: false; code: "DUPLICATE_WAYBILL"; error: string } {
+}): { ok: true; key: string } | { ok: false; code: "DUPLICATE_WAYBILL" | "WAYBILL_REQUIRED"; error: string } {
   const cleanSite = String(params.siteCode || "DEFAULT").trim().toUpperCase();
   const cleanWb = String(params.waybillNo || "").trim();
+  if (!cleanWb) {
+    return {
+      ok: false,
+      code: "WAYBILL_REQUIRED",
+      error: "WAYBILL_REQUIRED: A waybill / delivery note number is required so each offload can only be applied once.",
+    };
+  }
   const key = normalizeWaybillKey(cleanSite, cleanWb);
 
   if (cleanWb) {
