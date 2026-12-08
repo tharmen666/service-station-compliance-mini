@@ -1,16 +1,53 @@
-import type { ShiftRecon } from "./calc";
+import { type ShiftRecon, validateManualTankReading } from "./calc";
 import { appendLedger } from "./ledger";
 import { sha256Hex } from "./sha256";
+import {
+  buildCanonicalShiftSealPayload,
+  computeShiftPayloadHash,
+  isShiftSealed,
+  sealShiftRecord,
+} from "./shiftSeal";
 import type {
   Delivery,
   InvestigationCause,
   InvestigationFollowUpStatus,
   LedgerEntry,
+  PostSealAdjustment,
   RecordedWaybillEntry,
   Role,
   Shift,
+  Tank,
   VarianceAuditRecord,
 } from "./types";
+
+export {
+  buildCanonicalShiftSealPayload,
+  computeShiftPayloadHash,
+  isShiftSealed,
+  sealShiftRecord,
+};
+
+export function guardShiftMutation(
+  shift: Shift | null | undefined,
+  action = "modify shift"
+): { ok: true } | { ok: false; code: "SHIFT_SEALED_IMMUTABLE"; error: string } {
+  if (!shift) return { ok: true };
+  if (isShiftSealed(shift)) {
+    return {
+      ok: false,
+      code: "SHIFT_SEALED_IMMUTABLE",
+      error: `SHIFT_SEALED_IMMUTABLE: Shift ${shift.id} has status ${shift.status} and is cryptographically sealed. Cannot ${action} directly — submit a separate Post-Seal Adjustment entry instead.`,
+    };
+  }
+  return { ok: true };
+}
+
+export function assertShiftMutable(shift: Shift | null | undefined, action = "modify shift"): void {
+  const check = guardShiftMutation(shift, action);
+  if (!check.ok) {
+    throw new Error(check.error);
+  }
+}
 
 export function normalizeWaybillKey(siteCode: string, waybillNo: string): string {
   const cleanSite = String(siteCode || "DEFAULT").trim().toUpperCase();
@@ -179,6 +216,7 @@ export interface CloseShiftHandoverResult {
  * `VARIANCE_OPEN_INVESTIGATION` — NEVER `VARIANCE_RESOLVED`.
  */
 export function closeShiftHandover(input: CloseShiftHandoverInput): CloseShiftHandoverResult {
+  assertShiftMutable(input.shift, "seal shift handover");
   const ts = new Date().toISOString();
   const hasOpenVariance = shiftHasOpenVariance(input.recon);
 
@@ -205,35 +243,15 @@ export function closeShiftHandover(input: CloseShiftHandoverInput): CloseShiftHa
     ? "OPEN_INVESTIGATION"
     : "NONE";
 
+  const cleanSite = String(input.siteCode || "DEFAULT").trim().toUpperCase();
   const cleanClosedBy = input.handoverClosedBy.trim() || "Shift Supervisor";
   const cleanSupId = input.handoverSupervisorId?.trim() || undefined;
   const cleanOwner =
     input.assignedOwner.trim() || cleanClosedBy || "Section 16.2 Site Supervisor";
-
-  const sha256Seal = sha256Hex(
-    JSON.stringify({
-      shiftId: input.shift.id,
-      siteCode: input.siteCode,
-      stationName: input.stationName,
-      gaugingMode: input.recon.gaugingMode,
-      closedAt: ts,
-      handoverClosedBy: cleanClosedBy,
-      handoverSupervisorId: cleanSupId,
-      role: input.handoverRole,
-      eventType,
-      followUpStatus,
-      assignedOwner: cleanOwner,
-      varianceLitres,
-      varianceValue,
-      tanks: input.recon.tanks.map((r) => ({
-        tankId: r.tankId,
-        theoreticalL: r.theoreticalL,
-        closingL: r.closingL,
-        varianceL: r.varianceL,
-        waterMm: r.waterMm,
-      })),
-      triggers: input.recon.triggers.map((tr) => ({ id: tr.id, status: tr.status })),
-    })
+  const approvedBy = cleanSupId ? `${cleanClosedBy} (${cleanSupId})` : cleanClosedBy;
+  const sealRef = `SEAL-${cleanSite}-${input.shift.id}-${Date.now().toString(36).toUpperCase()}`.replace(
+    /[^A-Z0-9-]/gi,
+    ""
   );
 
   const auditRecordId = `VAR-${input.siteCode}-${input.shift.id}-${Date.now().toString(36).toUpperCase()}`.replace(
@@ -245,28 +263,10 @@ export function closeShiftHandover(input: CloseShiftHandoverInput): CloseShiftHa
   const preliminaryNote =
     input.preliminaryNote?.trim() || input.shift.investigation?.note || undefined;
 
-  const auditRecord: VarianceAuditRecord = {
-    id: auditRecordId,
-    siteCode: input.siteCode,
-    shiftId: input.shift.id,
-    handoverClosedAt: ts,
-    handoverClosedBy: cleanClosedBy,
-    handoverSupervisorId: cleanSupId,
-    eventType,
-    assignedOwner: cleanOwner,
-    varianceLitres,
-    varianceValue,
-    currency: input.recon.currency,
-    followUpStatus,
-    preliminaryCause,
-    preliminaryNote,
-    sha256Seal,
-  };
-
   const closingLForNext =
     input.recon.gaugingMode === "ATG"
       ? { ...input.shift.closingL, ...input.shift.atgL }
-      : input.shift.closingL;
+      : { ...input.shift.closingL };
 
   const updatedInvestigation =
     hasOpenVariance && preliminaryCause && preliminaryNote
@@ -286,31 +286,74 @@ export function closeShiftHandover(input: CloseShiftHandoverInput): CloseShiftHa
           }
         : null;
 
-  const closedShift: Shift = {
+  const candidateShift: Shift = {
     ...input.shift,
+    stationId: cleanSite,
     status: "CLOSED",
     closedAt: ts,
     closingL: closingLForNext,
     investigation: updatedInvestigation,
+    sealRef,
+    sealedAt: ts,
+  };
+
+  const { canonical, payloadHash, seal } = sealShiftRecord({
+    stationId: cleanSite,
+    shift: candidateShift,
+    sealRef,
+    approvedBy,
+    sealedAt: ts,
+  });
+
+  const closedShift: Shift = {
+    ...candidateShift,
+    payloadHash,
+    seal,
     signOff: {
       name: cleanClosedBy,
       supervisorId: cleanSupId,
       role: input.handoverRole,
       ts,
-      hash: sha256Seal,
+      hash: payloadHash,
+      sealRef,
+      payloadHash,
     },
+  };
+
+  const auditRecord: VarianceAuditRecord = {
+    id: auditRecordId,
+    siteCode: input.siteCode,
+    shiftId: input.shift.id,
+    handoverClosedAt: ts,
+    handoverClosedBy: cleanClosedBy,
+    handoverSupervisorId: cleanSupId,
+    eventType,
+    assignedOwner: cleanOwner,
+    varianceLitres,
+    varianceValue,
+    currency: input.recon.currency,
+    followUpStatus,
+    preliminaryCause,
+    preliminaryNote,
+    sha256Seal: payloadHash,
   };
 
   let nextLedger = appendLedger(
     input.ledger,
     input.handoverRole,
     "SHIFT_CLOSED",
-    `Shift ${input.shift.id} handover closed & sealed by ${cleanClosedBy}${cleanSupId ? ` (${cleanSupId})` : ""} [${followUpStatus}]`,
+    `Shift ${input.shift.id} handover closed & sealed by ${approvedBy} [${followUpStatus}]`,
     {
       shiftId: input.shift.id,
       siteCode: input.siteCode,
+      stationId: canonical.stationId,
+      sealRef,
+      approvedBy,
+      sealedAt: ts,
+      payloadHash,
+      canonicalSeal: canonical,
       supervisorId: cleanSupId,
-      signOffHash: sha256Seal,
+      signOffHash: payloadHash,
       governanceReceiptId: input.governanceReceiptId,
       auditRecordId,
       followUpStatus,
@@ -338,7 +381,7 @@ export function closeShiftHandover(input: CloseShiftHandoverInput): CloseShiftHa
         followUpStatus: "OPEN_INVESTIGATION" as const,
         preliminaryCause,
         preliminaryNote,
-        sha256Seal,
+        sha256Seal: payloadHash,
       }
     );
   }
@@ -435,5 +478,298 @@ export function resolveVarianceInvestigation(input: ResolveVarianceInvestigation
   );
 
   return { resolvedRecord, nextLedger };
+}
+
+export interface CreatePostSealAdjustmentInput {
+  siteCode: string;
+  originalShift: Shift;
+  tanks: Tank[];
+  proposedClosingL: Record<string, number>;
+  reason: string;
+  sourceAtgHash?: string;
+  requestedByRole: Role;
+  requestedByName?: string;
+  ledger: LedgerEntry[];
+}
+
+export function createPostSealAdjustment(input: CreatePostSealAdjustmentInput): {
+  adjustment: PostSealAdjustment;
+  nextLedger: LedgerEntry[];
+} {
+  if (!isShiftSealed(input.originalShift)) {
+    throw new Error(
+      `SHIFT_NOT_SEALED: Shift ${input.originalShift.id} is still open — edit it directly instead of creating a post-seal adjustment.`
+    );
+  }
+  const cleanReason = input.reason.trim();
+  if (!cleanReason) {
+    throw new Error("ADJUSTMENT_REASON_REQUIRED: Provide a documented reason for the post-seal adjustment.");
+  }
+  const cleanSite = String(input.siteCode || "DEFAULT").trim().toUpperCase();
+  const entries = Object.entries(input.proposedClosingL ?? {}).filter(
+    ([, val]) => typeof val === "number" && Number.isFinite(val)
+  );
+  if (entries.length === 0) {
+    throw new Error("INVALID_PAYLOAD: At least one tank closing volume must be supplied for a post-seal adjustment.");
+  }
+
+  const originalClosingL: Record<string, number> = {};
+  const proposedClosingL: Record<string, number> = {};
+  const deltaL: Record<string, number> = {};
+  let totalDeltaL = 0;
+
+  for (const [tankId, proposedVal] of entries) {
+    const tank = input.tanks.find((t) => t.id === tankId);
+    if (!tank) {
+      throw new Error(`INVALID_PAYLOAD: Unknown tankId "${tankId}" for post-seal adjustment.`);
+    }
+    const check = validateManualTankReading(tank, { volumeL: proposedVal });
+    if (!check.ok) {
+      throw new Error(check.errors[0]);
+    }
+    const orig = Number(
+      input.originalShift.closingL?.[tankId] ?? input.originalShift.atgL?.[tankId] ?? 0
+    );
+    const roundedOrig = Math.round(orig * 10) / 10;
+    const roundedProp = Math.round(proposedVal * 10) / 10;
+    const diff = Math.round((roundedProp - roundedOrig) * 10) / 10;
+
+    originalClosingL[tankId] = roundedOrig;
+    proposedClosingL[tankId] = roundedProp;
+    deltaL[tankId] = diff;
+    totalDeltaL = Math.round((totalDeltaL + diff) * 10) / 10;
+  }
+
+  const requestedAt = new Date().toISOString();
+  const sourceAtgHash = String(input.sourceAtgHash ?? "").trim() || sha256Hex(JSON.stringify(proposedClosingL));
+  const id = `ADJ-${cleanSite}-${input.originalShift.id}-${Date.now().toString(36).toUpperCase()}`.replace(
+    /[^A-Z0-9-]/gi,
+    ""
+  );
+  const entryHash = sha256Hex(
+    JSON.stringify({
+      id,
+      siteCode: cleanSite,
+      originalShiftId: input.originalShift.id,
+      originalClosingL,
+      proposedClosingL,
+      deltaL,
+      reason: cleanReason,
+      sourceAtgHash,
+      status: "PENDING_APPROVAL",
+      requestedByRole: input.requestedByRole,
+      requestedAt,
+    })
+  );
+
+  const adjustment: PostSealAdjustment = {
+    id,
+    siteCode: cleanSite,
+    originalShiftId: input.originalShift.id,
+    originalClosingL,
+    proposedClosingL,
+    deltaL,
+    totalDeltaL,
+    reason: cleanReason,
+    sourceAtgHash,
+    status: "PENDING_APPROVAL",
+    requestedByRole: input.requestedByRole,
+    requestedByName: input.requestedByName?.trim() || undefined,
+    requestedAt,
+    entryHash,
+    appliedToShiftId: null,
+  };
+
+  const nextLedger = appendLedger(
+    input.ledger,
+    input.requestedByRole,
+    "POST_SEAL_ADJUSTMENT",
+    `Post-seal adjustment ${id} logged for sealed shift ${input.originalShift.id} (delta ${totalDeltaL >= 0 ? "+" : ""}${totalDeltaL} L) [PENDING_APPROVAL]`,
+    {
+      adjustmentId: id,
+      siteCode: cleanSite,
+      originalShiftId: input.originalShift.id,
+      originalClosingL,
+      proposedClosingL,
+      deltaL,
+      totalDeltaL,
+      reason: cleanReason,
+      sourceAtgHash,
+      status: "PENDING_APPROVAL",
+      entryHash,
+    }
+  );
+
+  return { adjustment, nextLedger };
+}
+
+export interface ApprovePostSealAdjustmentInput {
+  adjustment: PostSealAdjustment;
+  supervisorName: string;
+  supervisorId: string;
+  supervisorRole: Role;
+  approvalNote?: string;
+  nextOpenShift?: Shift | null;
+  tanks?: Tank[];
+  ledger: LedgerEntry[];
+}
+
+export function approvePostSealAdjustment(input: ApprovePostSealAdjustmentInput): {
+  approvedAdjustment: PostSealAdjustment;
+  updatedNextOpenShift: Shift | null;
+  nextLedger: LedgerEntry[];
+} {
+  if (input.supervisorRole !== "Supervisor" && input.supervisorRole !== "Station Manager") {
+    throw new Error(
+      "UNAUTHORIZED_ROLE: Only an authorized Supervisor or Station Manager can approve a post-seal adjustment."
+    );
+  }
+  const supervisorName = input.supervisorName.trim();
+  const supervisorId = input.supervisorId.trim();
+  if (!supervisorName || !supervisorId) {
+    throw new Error(
+      "AUTHORIZED_SUPERVISOR_REQUIRED: Enter authorized Supervisor Name and Badge ID to approve adjustment."
+    );
+  }
+  if (input.adjustment.status !== "PENDING_APPROVAL") {
+    throw new Error(
+      `ALREADY_PROCESSED: Post-seal adjustment ${input.adjustment.id} already has status ${input.adjustment.status}.`
+    );
+  }
+
+  const approvedAt = new Date().toISOString();
+  const approvalRef = `APR-${input.adjustment.id}-${Date.now().toString(36).toUpperCase()}`.replace(
+    /[^A-Z0-9-]/gi,
+    ""
+  );
+  const approvalHash = sha256Hex(
+    JSON.stringify({
+      adjustmentId: input.adjustment.id,
+      originalShiftId: input.adjustment.originalShiftId,
+      entryHash: input.adjustment.entryHash,
+      deltaL: input.adjustment.deltaL,
+      approvalRef,
+      approvedBy: supervisorName,
+      approvedById: supervisorId,
+      approvedByRole: input.supervisorRole,
+      approvedAt,
+    })
+  );
+
+  let updatedNextOpenShift: Shift | null = null;
+  let appliedToShiftId: string | null = null;
+
+  if (input.nextOpenShift && !isShiftSealed(input.nextOpenShift)) {
+    const nextOpeningL = { ...input.nextOpenShift.openingL };
+    const nextAdjustments = { ...(input.nextOpenShift.openingAdjustmentsL ?? {}) };
+    for (const [tankId, delta] of Object.entries(input.adjustment.deltaL)) {
+      const currentOpen = Number(nextOpeningL[tankId] ?? 0);
+      const adjusted = Math.round(Math.max(0, currentOpen + delta) * 10) / 10;
+      const tank = input.tanks?.find((t) => t.id === tankId);
+      if (tank) {
+        const bounds = validateManualTankReading(tank, { volumeL: adjusted });
+        if (!bounds.ok) {
+          throw new Error(bounds.errors[0]);
+        }
+      }
+      nextOpeningL[tankId] = adjusted;
+      nextAdjustments[tankId] = Math.round(((nextAdjustments[tankId] ?? 0) + delta) * 10) / 10;
+    }
+    appliedToShiftId = input.nextOpenShift.id;
+    updatedNextOpenShift = {
+      ...input.nextOpenShift,
+      openingL: nextOpeningL,
+      openingAdjustmentsL: nextAdjustments,
+      appliedAdjustmentIds: [
+        ...(input.nextOpenShift.appliedAdjustmentIds ?? []),
+        input.adjustment.id,
+      ],
+    };
+  }
+
+  const approvedAdjustment: PostSealAdjustment = {
+    ...input.adjustment,
+    status: "APPROVED",
+    approvalRef,
+    approvedBy: supervisorName,
+    approvedById: supervisorId,
+    approvedByRole: input.supervisorRole,
+    approvedAt,
+    approvalHash,
+    appliedToShiftId,
+  };
+
+  const nextLedger = appendLedger(
+    input.ledger,
+    input.supervisorRole,
+    "APPROVE_ADJUSTMENT",
+    `Post-seal adjustment ${input.adjustment.id} approved by ${supervisorName} (${supervisorId}) [${approvalRef}]${appliedToShiftId ? ` -> applied to shift ${appliedToShiftId}` : " (queued for next open shift)"}`,
+    {
+      adjustmentId: input.adjustment.id,
+      originalShiftId: input.adjustment.originalShiftId,
+      deltaL: input.adjustment.deltaL,
+      totalDeltaL: input.adjustment.totalDeltaL,
+      approvalRef,
+      approvedBy: supervisorName,
+      approvedById: supervisorId,
+      approvedByRole: input.supervisorRole,
+      approvedAt,
+      approvalNote: input.approvalNote?.trim() || undefined,
+      approvalHash,
+      appliedToShiftId,
+    }
+  );
+
+  return { approvedAdjustment, updatedNextOpenShift, nextLedger };
+}
+
+export function applyApprovedAdjustmentsToNewShift(
+  shift: Shift,
+  adjustments: PostSealAdjustment[],
+  sourceClosedShiftId: string | null,
+  tanks?: Tank[]
+): { shift: Shift; updatedAdjustments: PostSealAdjustment[]; appliedCount: number } {
+  if (!sourceClosedShiftId || !adjustments.length) {
+    return { shift, updatedAdjustments: adjustments, appliedCount: 0 };
+  }
+  const eligible = adjustments.filter(
+    (adj) =>
+      adj.status === "APPROVED" &&
+      adj.originalShiftId === sourceClosedShiftId &&
+      !adj.appliedToShiftId
+  );
+  if (eligible.length === 0) {
+    return { shift, updatedAdjustments: adjustments, appliedCount: 0 };
+  }
+
+  const nextOpeningL = { ...shift.openingL };
+  const nextAdjustmentsL = { ...(shift.openingAdjustmentsL ?? {}) };
+  const appliedIds = new Set<string>(shift.appliedAdjustmentIds ?? []);
+
+  for (const adj of eligible) {
+    for (const [tankId, delta] of Object.entries(adj.deltaL)) {
+      const nextVal = Math.round(Math.max(0, (nextOpeningL[tankId] ?? 0) + delta) * 10) / 10;
+      const tank = tanks?.find((t) => t.id === tankId);
+      nextOpeningL[tankId] = tank ? Math.min(tank.capacityL, nextVal) : nextVal;
+      nextAdjustmentsL[tankId] = Math.round(((nextAdjustmentsL[tankId] ?? 0) + delta) * 10) / 10;
+    }
+    appliedIds.add(adj.id);
+  }
+
+  const eligibleIds = new Set(eligible.map((a) => a.id));
+  const updatedAdjustments = adjustments.map((adj) =>
+    eligibleIds.has(adj.id) ? { ...adj, appliedToShiftId: shift.id } : adj
+  );
+
+  return {
+    shift: {
+      ...shift,
+      openingL: nextOpeningL,
+      openingAdjustmentsL: nextAdjustmentsL,
+      appliedAdjustmentIds: Array.from(appliedIds),
+    },
+    updatedAdjustments,
+    appliedCount: eligible.length,
+  };
 }
 

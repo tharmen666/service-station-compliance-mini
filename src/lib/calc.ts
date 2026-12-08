@@ -1,3 +1,4 @@
+import { isShiftSealed } from "./shiftSeal";
 import type {
   ChartPoint,
   Currency,
@@ -81,6 +82,7 @@ export function validateTankReadingBounds(
     closingL?: number | null;
     atgL?: number | null;
     dipCm?: number | null;
+    dipMm?: number | null;
     waterMm?: number | null;
     preDropL?: number | null;
     postDropL?: number | null;
@@ -102,7 +104,7 @@ export function validateTankReadingBounds(
       );
     } else if (val > tank.capacityL) {
       errors.push(
-        `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) ${label} (${val.toLocaleString()} L) exceeds tank capacity (${tank.capacityL.toLocaleString()} L).`
+        `INVALID_TANK_BOUNDS (MANUAL_READING_EXCEEDS_CAPACITY): ${tank.name} (${tank.id}) ${label} (${val.toLocaleString()} L) exceeds tank capacity (${tank.capacityL.toLocaleString()} L).`
       );
     }
   };
@@ -121,7 +123,20 @@ export function validateTankReadingBounds(
       );
     } else if (limitCm > 0 && reading.dipCm > limitCm) {
       errors.push(
-        `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) dip height (${reading.dipCm} cm) exceeds tank physical height (${limitCm} cm).`
+        `INVALID_TANK_BOUNDS (MANUAL_READING_EXCEEDS_CAPACITY): ${tank.name} (${tank.id}) dip height (${reading.dipCm} cm) exceeds tank physical height (${limitCm} cm).`
+      );
+    }
+  }
+
+  if (reading.dipMm !== undefined && reading.dipMm !== null) {
+    const limitMm = maxDipMm(tank);
+    if (!Number.isFinite(reading.dipMm) || reading.dipMm < 0) {
+      errors.push(
+        `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) dip height cannot be negative (${reading.dipMm} mm).`
+      );
+    } else if (limitMm > 0 && reading.dipMm > limitMm) {
+      errors.push(
+        `INVALID_TANK_BOUNDS (MANUAL_READING_EXCEEDS_CAPACITY): ${tank.name} (${tank.id}) dip height (${reading.dipMm} mm) exceeds tank physical height (${limitMm} mm).`
       );
     }
   }
@@ -135,6 +150,96 @@ export function validateTankReadingBounds(
   }
 
   return errors.length === 0 ? { ok: true, errors: [] } : { ok: false, code: "INVALID_TANK_BOUNDS", errors };
+}
+
+export interface ManualReadingValidationResult {
+  ok: boolean;
+  code?: "MANUAL_READING_EXCEEDS_CAPACITY" | "INVALID_TANK_BOUNDS";
+  errors: string[];
+}
+
+/**
+ * Enforces strict physical tank capacity and dip height bounds on manual dipstick (cm/mm)
+ * and manual volume (L) inputs prior to saving or calculation.
+ */
+export function validateManualTankReading(
+  tank: Tank,
+  reading: {
+    volumeL?: number | null;
+    dipMm?: number | null;
+    dipCm?: number | null;
+    waterMm?: number | null;
+  }
+): ManualReadingValidationResult {
+  const errors: string[] = [];
+  let hasCapacityExceed = false;
+  let hasBoundsError = false;
+
+  if (!Number.isFinite(tank.capacityL) || tank.capacityL <= 0) {
+    return {
+      ok: false,
+      code: "INVALID_TANK_BOUNDS",
+      errors: [`INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) has invalid configured capacity (${tank.capacityL} L).`],
+    };
+  }
+
+  if (reading.volumeL !== undefined && reading.volumeL !== null) {
+    if (!Number.isFinite(reading.volumeL) || reading.volumeL < 0) {
+      hasBoundsError = true;
+      errors.push(`INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) manual volume cannot be negative (${reading.volumeL} L).`);
+    } else if (reading.volumeL > tank.capacityL) {
+      hasCapacityExceed = true;
+      errors.push(
+        `MANUAL_READING_EXCEEDS_CAPACITY: ${tank.name} (${tank.id}) manual volume (${reading.volumeL.toLocaleString()} L) exceeds configured capacity (${tank.capacityL.toLocaleString()} L).`
+      );
+    }
+  }
+
+  const limitCm = maxCm(tank);
+  const limitMm = maxDipMm(tank);
+
+  if (reading.dipCm !== undefined && reading.dipCm !== null) {
+    if (!Number.isFinite(reading.dipCm) || reading.dipCm < 0) {
+      hasBoundsError = true;
+      errors.push(`INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) manual dip height cannot be negative (${reading.dipCm} cm).`);
+    } else if (limitCm > 0 && reading.dipCm > limitCm) {
+      hasCapacityExceed = true;
+      errors.push(
+        `MANUAL_READING_EXCEEDS_CAPACITY: ${tank.name} (${tank.id}) dip height (${reading.dipCm} cm) exceeds tank max dip (${limitCm} cm / ${tank.capacityL.toLocaleString()} L).`
+      );
+    }
+  }
+
+  if (reading.dipMm !== undefined && reading.dipMm !== null) {
+    if (!Number.isFinite(reading.dipMm) || reading.dipMm < 0) {
+      hasBoundsError = true;
+      errors.push(`INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) manual dip height cannot be negative (${reading.dipMm} mm).`);
+    } else if (limitMm > 0 && reading.dipMm > limitMm) {
+      hasCapacityExceed = true;
+      errors.push(
+        `MANUAL_READING_EXCEEDS_CAPACITY: ${tank.name} (${tank.id}) dip height (${reading.dipMm} mm) exceeds tank max dip (${limitMm} mm / ${tank.capacityL.toLocaleString()} L).`
+      );
+    }
+  }
+
+  if (reading.waterMm !== undefined && reading.waterMm !== null) {
+    if (!Number.isFinite(reading.waterMm) || reading.waterMm < 0) {
+      hasBoundsError = true;
+      errors.push(`INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) water level cannot be negative (${reading.waterMm} mm).`);
+    } else if (limitMm > 0 && reading.waterMm > limitMm) {
+      hasCapacityExceed = true;
+      errors.push(
+        `MANUAL_READING_EXCEEDS_CAPACITY: ${tank.name} (${tank.id}) water level (${reading.waterMm} mm) exceeds tank height (${limitMm} mm).`
+      );
+    }
+  }
+
+  if (errors.length === 0) return { ok: true, errors: [] };
+  return {
+    ok: false,
+    code: hasCapacityExceed ? "MANUAL_READING_EXCEEDS_CAPACITY" : hasBoundsError ? "INVALID_TANK_BOUNDS" : "INVALID_TANK_BOUNDS",
+    errors,
+  };
 }
 
 /** Horizontal cylinder: litres at a wet dip of hCm (cm). Clamped to 0..diameter. */
@@ -209,6 +314,36 @@ export function maxCm(tank: Tank): number {
   const c = tank.calibration;
   if (c.mode === "geometry") return c.diameterCm;
   return c.points.length ? Math.max(...c.points.map((p) => p.cm)) : 0;
+}
+
+export function maxDipMm(tank: Tank): number {
+  return Math.round(maxCm(tank) * 10 * 10) / 10;
+}
+
+export function safeLitresFromMm(
+  tank: Tank,
+  mm: number
+):
+  | { ok: true; litres: number }
+  | { ok: false; code: "MANUAL_READING_EXCEEDS_CAPACITY" | "INVALID_TANK_BOUNDS" | "INVALID_STRAPPING_TABLE"; error: string } {
+  const manualCheck = validateManualTankReading(tank, { dipMm: mm });
+  if (!manualCheck.ok) {
+    return {
+      ok: false,
+      code: manualCheck.code ?? "INVALID_TANK_BOUNDS",
+      error: manualCheck.errors[0],
+    };
+  }
+  const res = safeLitresFromCm(tank, mm / 10);
+  if (!res.ok) return res;
+  if (res.litres > tank.capacityL * 1.005) {
+    return {
+      ok: false,
+      code: "MANUAL_READING_EXCEEDS_CAPACITY",
+      error: `MANUAL_READING_EXCEEDS_CAPACITY: ${tank.name} (${tank.id}) dip (${mm} mm -> ${res.litres.toLocaleString()} L) exceeds tank capacity (${tank.capacityL.toLocaleString()} L).`,
+    };
+  }
+  return res;
 }
 
 /** Full-tank geometric volume, used to sanity-check the entered capacity. */
@@ -669,7 +804,7 @@ export function computeShiftRecon(
 
   // Trigger 2: Cumulative Multi-Shift Loss Trend (rolling history across closed shifts + current)
   const priorClosed = allShifts
-    .filter((s) => s.status === "CLOSED" && s.id !== shift.id)
+    .filter((s) => isShiftSealed(s) && s.id !== shift.id)
     .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
 
   const cumulativeTrends: CumulativeTankTrend[] = tanks.map((tank) => {

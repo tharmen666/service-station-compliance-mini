@@ -21,6 +21,7 @@ const toUrl = (rel) => pathToFileURL(path.join(rootDir, rel)).href;
 
 const calc = await import(toUrl("src/lib/calc.ts"));
 const audit = await import(toUrl("src/lib/wetstockAudit.ts"));
+const ledgerMod = await import(toUrl("src/lib/ledger.ts"));
 const payloads = await import(toUrl("src/lib/integrationPayloads.ts"));
 
 const TEST_TANKS = [
@@ -433,8 +434,366 @@ function makeBaseShift() {
   assert.ok(resolved.resolvedRecord.resolutionHash && resolved.resolvedRecord.resolutionHash.length === 64);
   assert.equal(resolved.nextLedger[resolved.nextLedger.length - 1].type, "VARIANCE_RESOLVED");
 
-  console.log("PASS [5/5] Decoupled shift handover (VARIANCE_OPEN_INVESTIGATION) -> supervisor VARIANCE_RESOLVED verified.");
+  console.log("PASS [5/10] Decoupled shift handover (VARIANCE_OPEN_INVESTIGATION) -> supervisor VARIANCE_RESOLVED verified.");
 }
 
-console.log("\nALL 5 WETSTOCK IT/OT GUARDRAILS VERIFIED SUCCESSFULLY.");
+// ---------------------------------------------------------------------------
+// Guardrail 6: Sealed shift immutability (SHIFT_SEALED_IMMUTABLE)
+// ---------------------------------------------------------------------------
+{
+  const shift = makeBaseShift();
+  shift.gaugingMode = "MANUAL";
+  shift.meters = [
+    { id: "N1", name: "Pump 1 · PMS", tankId: "T1", open: 10000, close: 13500 },
+    { id: "N2", name: "Pump 2 · AGO", tankId: "T2", open: 20000, close: 21700 },
+    { id: "N3", name: "Pump 3 · IK", tankId: "T3", open: 5000, close: 5500 },
+  ];
+  shift.closingL = { T1: 16500, T2: 16300, T3: 8500 };
+  shift.cash = { cash: 510000, mobileMoney: 440000, card: 54500 };
+
+  const recon = calc.computeShiftRecon(shift, TEST_TANKS, TEST_SETTINGS);
+  const handover = audit.closeShiftHandover({
+    siteCode: "KE-NBO-01",
+    stationName: TEST_SETTINGS.stationName,
+    shift,
+    recon,
+    handoverClosedBy: "P. Ochieng",
+    handoverSupervisorId: "SUP-104",
+    handoverRole: "Supervisor",
+    assignedOwner: "J. Mwangi",
+    ledger: [],
+  });
+
+  const sealedShift = handover.closedShift;
+  const originalClosingT1 = sealedShift.closingL.T1;
+  assert.ok(sealedShift.payloadHash && sealedShift.payloadHash.length === 64);
+
+  // Also verify explicit SEALED and APPROVED statuses are locked
+  const sealedAlias = { ...sealedShift, status: "SEALED" };
+  const approvedAlias = { ...sealedShift, status: "APPROVED" };
+
+  for (const target of [sealedShift, sealedAlias, approvedAlias]) {
+    const lateAtg = payloads.parseInboundPayload(
+      JSON.stringify({
+        stationId: "KE-NBO-01",
+        readings: [{ tankId: "T1", closingL: 16100, waterMm: 1 }],
+      }),
+      TEST_TANKS,
+      target,
+      { expectedSiteCode: "KE-NBO-01", requireStationIdForAtg: true }
+    );
+    assert.equal(lateAtg.ok, false);
+    assert.equal(lateAtg.code, "SHIFT_SEALED_IMMUTABLE");
+
+    const latePos = payloads.parseInboundPayload(
+      JSON.stringify({
+        stationId: "KE-NBO-01",
+        sales: [{ tankId: "T1", dispensedL: 4000 }],
+      }),
+      TEST_TANKS,
+      target,
+      { expectedSiteCode: "KE-NBO-01" }
+    );
+    assert.equal(latePos.ok, false);
+    assert.equal(latePos.code, "SHIFT_SEALED_IMMUTABLE");
+
+    const lateDel = payloads.parseInboundPayload(
+      JSON.stringify({
+        stationId: "KE-NBO-01",
+        deliveries: [{ tankId: "T1", preDropL: 12000, postDropL: 20000, waybillNo: "WB-LATE-99" }],
+      }),
+      TEST_TANKS,
+      target,
+      { expectedSiteCode: "KE-NBO-01" }
+    );
+    assert.equal(lateDel.ok, false);
+    assert.equal(lateDel.code, "SHIFT_SEALED_IMMUTABLE");
+
+    assert.throws(
+      () => payloads.mergeShiftImportPatch(target, { closingL: { T1: 16100 } }),
+      /SHIFT_SEALED_IMMUTABLE/
+    );
+  }
+
+  assert.equal(sealedShift.closingL.T1, originalClosingT1);
+  // Next shift carry-forward openingL stays identical to sealed closingL
+  const nextShift = makeBaseShift();
+  nextShift.id = "SH-2026-002";
+  nextShift.openingL = { ...sealedShift.closingL };
+  assert.equal(nextShift.openingL.T1, originalClosingT1);
+
+  console.log("PASS [6/10] Sealed shift immutability (SHIFT_SEALED_IMMUTABLE) hard block verified.");
+}
+
+// ---------------------------------------------------------------------------
+// Guardrail 7: Cryptographic seal & tamper-evident verification (SEAL_TAMPER_DETECTED)
+// ---------------------------------------------------------------------------
+{
+  const shift = makeBaseShift();
+  shift.meters = [
+    { id: "N1", name: "Pump 1 · PMS", tankId: "T1", open: 10000, close: 13500 },
+    { id: "N2", name: "Pump 2 · AGO", tankId: "T2", open: 20000, close: 21700 },
+    { id: "N3", name: "Pump 3 · IK", tankId: "T3", open: 5000, close: 5500 },
+  ];
+  shift.closingL = { T1: 16500, T2: 16300, T3: 8500 };
+  shift.cash = { cash: 510000, mobileMoney: 440000, card: 54500 };
+
+  const recon = calc.computeShiftRecon(shift, TEST_TANKS, TEST_SETTINGS);
+  const handover = audit.closeShiftHandover({
+    siteCode: "KE-NBO-01",
+    stationName: TEST_SETTINGS.stationName,
+    shift,
+    recon,
+    handoverClosedBy: "P. Ochieng",
+    handoverSupervisorId: "SUP-104",
+    handoverRole: "Supervisor",
+    assignedOwner: "J. Mwangi",
+    ledger: [],
+  });
+
+  // Clean verification passes
+  const cleanVerify = ledgerMod.verifyLedger(
+    handover.nextLedger,
+    [handover.closedShift],
+    "KE-NBO-01"
+  );
+  assert.equal(cleanVerify.ok, true);
+  assert.equal(cleanVerify.tamperedShiftIds.length, 0);
+
+  // Tamper closingL.T1 in storage/memory -> MUST fail loudly with SEAL_TAMPER_DETECTED
+  const tamperedShift = {
+    ...handover.closedShift,
+    closingL: { ...handover.closedShift.closingL, T1: 15900 },
+  };
+  const tamperVerify = ledgerMod.verifyLedger(
+    handover.nextLedger,
+    [tamperedShift],
+    "KE-NBO-01"
+  );
+  assert.equal(tamperVerify.ok, false);
+  assert.equal(tamperVerify.code, "SEAL_TAMPER_DETECTED");
+  assert.ok(tamperVerify.tamperedShiftIds.includes(handover.closedShift.id));
+
+  // Even if someone also mutates payloadHash on the shift object, ledger SHIFT_CLOSED entry still catches it
+  const doubleTamperedShift = {
+    ...tamperedShift,
+    payloadHash: "deadbeef".repeat(8),
+  };
+  const doubleTamperVerify = ledgerMod.verifyLedger(
+    handover.nextLedger,
+    [doubleTamperedShift],
+    "KE-NBO-01"
+  );
+  assert.equal(doubleTamperVerify.ok, false);
+  assert.equal(doubleTamperVerify.code, "SEAL_TAMPER_DETECTED");
+
+  console.log("PASS [7/10] Cryptographic seal & tamper detection (SEAL_TAMPER_DETECTED) verified.");
+}
+
+// ---------------------------------------------------------------------------
+// Guardrail 8: Separate Post-Seal Adjustment & Supervisor Approval Workflow
+// ---------------------------------------------------------------------------
+{
+  const shift = makeBaseShift();
+  shift.meters = [
+    { id: "N1", name: "Pump 1 · PMS", tankId: "T1", open: 10000, close: 13500 },
+    { id: "N2", name: "Pump 2 · AGO", tankId: "T2", open: 20000, close: 21700 },
+    { id: "N3", name: "Pump 3 · IK", tankId: "T3", open: 5000, close: 5500 },
+  ];
+  shift.closingL = { T1: 16500, T2: 16300, T3: 8500 };
+  shift.cash = { cash: 510000, mobileMoney: 440000, card: 54500 };
+
+  const recon = calc.computeShiftRecon(shift, TEST_TANKS, TEST_SETTINGS);
+  const handover = audit.closeShiftHandover({
+    siteCode: "KE-NBO-01",
+    stationName: TEST_SETTINGS.stationName,
+    shift,
+    recon,
+    handoverClosedBy: "P. Ochieng",
+    handoverSupervisorId: "SUP-104",
+    handoverRole: "Supervisor",
+    assignedOwner: "J. Mwangi",
+    ledger: [],
+  });
+  const sealedShiftSnapshot = structuredClone(handover.closedShift);
+
+  // Create separate POST_SEAL_ADJUSTMENT (PENDING_APPROVAL)
+  const created = audit.createPostSealAdjustment({
+    siteCode: "KE-NBO-01",
+    originalShift: handover.closedShift,
+    tanks: TEST_TANKS,
+    proposedClosingL: { T1: 16420 },
+    reason: "Late ATG probe reconciliation received after handover seal",
+    sourceAtgHash: "a".repeat(64),
+    requestedByRole: "Attendant",
+    ledger: handover.nextLedger,
+  });
+
+  assert.equal(created.adjustment.status, "PENDING_APPROVAL");
+  assert.equal(created.adjustment.originalShiftId, handover.closedShift.id);
+  assert.equal(created.adjustment.originalClosingL.T1, 16500);
+  assert.equal(created.adjustment.proposedClosingL.T1, 16420);
+  assert.equal(created.adjustment.deltaL.T1, -80);
+  assert.equal(created.nextLedger[created.nextLedger.length - 1].type, "POST_SEAL_ADJUSTMENT");
+  // Original sealed shift must be 100% untouched
+  assert.deepEqual(handover.closedShift, sealedShiftSnapshot);
+
+  // Pending adjustment must NOT apply to next open shift before supervisor approval
+  const nextShiftBeforeApproval = makeBaseShift();
+  nextShiftBeforeApproval.id = "SH-2026-002";
+  nextShiftBeforeApproval.openingL = { ...handover.closedShift.closingL };
+  const pendingCarryCheck = audit.applyApprovedAdjustmentsToNewShift(
+    nextShiftBeforeApproval,
+    [created.adjustment],
+    handover.closedShift.id,
+    TEST_TANKS
+  );
+  assert.equal(pendingCarryCheck.appliedCount, 0);
+  assert.equal(pendingCarryCheck.shift.openingL.T1, 16500);
+
+  // Attendant cannot approve
+  assert.throws(
+    () =>
+      audit.approvePostSealAdjustment({
+        adjustment: created.adjustment,
+        supervisorName: "Attendant A",
+        supervisorId: "ATT-01",
+        supervisorRole: "Attendant",
+        nextOpenShift: nextShiftBeforeApproval,
+        tanks: TEST_TANKS,
+        ledger: created.nextLedger,
+      }),
+    /UNAUTHORIZED_ROLE/
+  );
+
+  // Separate Supervisor approval (APPROVE_ADJUSTMENT) applies delta to next open shift while leaving sealed shift untouched
+  const approved = audit.approvePostSealAdjustment({
+    adjustment: created.adjustment,
+    supervisorName: "J. Mwangi",
+    supervisorId: "MGR-162",
+    supervisorRole: "Station Manager",
+    nextOpenShift: nextShiftBeforeApproval,
+    tanks: TEST_TANKS,
+    ledger: created.nextLedger,
+  });
+
+  assert.equal(approved.approvedAdjustment.status, "APPROVED");
+  assert.ok(approved.approvedAdjustment.approvalRef);
+  assert.ok(approved.approvedAdjustment.approvalHash && approved.approvedAdjustment.approvalHash.length === 64);
+  assert.equal(approved.updatedNextOpenShift?.openingL.T1, 16420);
+  assert.equal(approved.nextLedger[approved.nextLedger.length - 1].type, "APPROVE_ADJUSTMENT");
+
+  // Original sealed shift & its seal verification remain clean & untouched
+  assert.deepEqual(handover.closedShift, sealedShiftSnapshot);
+  const verifyAfterAdj = ledgerMod.verifyLedger(
+    approved.nextLedger,
+    [handover.closedShift, approved.updatedNextOpenShift],
+    "KE-NBO-01"
+  );
+  assert.equal(verifyAfterAdj.ok, true);
+
+  console.log("PASS [8/10] Separate POST_SEAL_ADJUSTMENT -> APPROVE_ADJUSTMENT workflow verified.");
+}
+
+// ---------------------------------------------------------------------------
+// Guardrail 9: Manual dip (mm/cm) & volume (L) capacity guardrail
+// ---------------------------------------------------------------------------
+{
+  const overVol = calc.validateManualTankReading(TEST_TANKS[0], { volumeL: 32500 });
+  assert.equal(overVol.ok, false);
+  assert.equal(overVol.code, "MANUAL_READING_EXCEEDS_CAPACITY");
+
+  const negVol = calc.validateManualTankReading(TEST_TANKS[0], { volumeL: -15 });
+  assert.equal(negVol.ok, false);
+  assert.equal(negVol.code, "INVALID_TANK_BOUNDS");
+
+  const overDipMm = calc.safeLitresFromMm(TEST_TANKS[0], 2400);
+  assert.equal(overDipMm.ok, false);
+  assert.equal(overDipMm.code, "MANUAL_READING_EXCEEDS_CAPACITY");
+
+  const negDipMm = calc.safeLitresFromMm(TEST_TANKS[0], -10);
+  assert.equal(negDipMm.ok, false);
+  assert.equal(negDipMm.code, "INVALID_TANK_BOUNDS");
+
+  const validDipMm = calc.safeLitresFromMm(TEST_TANKS[0], 1000);
+  assert.equal(validDipMm.ok, true);
+  assert.ok(validDipMm.litres > 14900 && validDipMm.litres < 15100);
+
+  console.log("PASS [9/10] Manual dip (mm/cm) & volume (L) capacity guardrails (MANUAL_READING_EXCEEDS_CAPACITY) verified.");
+}
+
+// ---------------------------------------------------------------------------
+// Guardrail 10: Duplicate ATG file/payload import protection (DUPLICATE_ATG_IMPORT)
+// ---------------------------------------------------------------------------
+{
+  const shift1 = makeBaseShift();
+  const atgPayload = JSON.stringify({
+    stationId: "KE-NBO-01",
+    capturedAt: "2026-12-08T18:00:00.000Z",
+    readings: [
+      { tankId: "T1", closingL: 16500, waterMm: 2 },
+      { tankId: "T2", closingL: 16300, waterMm: 4 },
+    ],
+  });
+
+  const firstImport = payloads.parseInboundPayload(atgPayload, TEST_TANKS, shift1, {
+    expectedSiteCode: "KE-NBO-01",
+    ingestedAtgImports: [],
+    requireStationIdForAtg: true,
+  });
+  assert.equal(firstImport.ok, true);
+  assert.ok(firstImport.atgImportRecord);
+  assert.equal(firstImport.atgImportRecord.fingerprint.length, 64);
+
+  // Re-importing the exact same ATG payload (even on a new shift or with whitespace reformatted) MUST be blocked
+  const shift2 = makeBaseShift();
+  shift2.id = "SH-2026-002";
+  const reformattedDup = JSON.stringify(
+    {
+      stationId: "ke-nbo-01",
+      capturedAt: "2026-12-08T18:00:00.000Z",
+      readings: [
+        { tankId: "T2", closingL: 16300, waterMm: 4 },
+        { tankId: "T1", closingL: 16500, waterMm: 2 },
+      ],
+    },
+    null,
+    2
+  );
+
+  const dupImport = payloads.parseInboundPayload(reformattedDup, TEST_TANKS, shift2, {
+    expectedSiteCode: "KE-NBO-01",
+    ingestedAtgImports: [firstImport.atgImportRecord],
+    requireStationIdForAtg: true,
+  });
+  assert.equal(dupImport.ok, false);
+  assert.equal(dupImport.code, "DUPLICATE_ATG_IMPORT");
+  assert.ok(dupImport.errors[0].includes(firstImport.atgImportRecord.reference));
+
+  // CSV duplicate protection as well
+  const csvAtg = [
+    "station_id,tank_id,closing_l,water_mm",
+    "KE-NBO-01,T1,17200,1",
+    "KE-NBO-01,T2,16100,2",
+  ].join("\n");
+  const csvFirst = payloads.parseInboundPayload(csvAtg, TEST_TANKS, makeBaseShift(), {
+    expectedSiteCode: "KE-NBO-01",
+    ingestedAtgImports: [firstImport.atgImportRecord],
+    requireStationIdForAtg: true,
+  });
+  assert.equal(csvFirst.ok, true);
+  assert.ok(csvFirst.atgImportRecord);
+
+  const csvSecond = payloads.parseInboundPayload(csvAtg, TEST_TANKS, makeBaseShift(), {
+    expectedSiteCode: "KE-NBO-01",
+    ingestedAtgImports: [firstImport.atgImportRecord, csvFirst.atgImportRecord],
+    requireStationIdForAtg: true,
+  });
+  assert.equal(csvSecond.ok, false);
+  assert.equal(csvSecond.code, "DUPLICATE_ATG_IMPORT");
+
+  console.log("PASS [10/10] Duplicate ATG file/payload import protection (DUPLICATE_ATG_IMPORT) verified.");
+}
+
+console.log("\nALL 10 WETSTOCK & IMMUTABILITY IT/OT GUARDRAILS VERIFIED SUCCESSFULLY.");
 

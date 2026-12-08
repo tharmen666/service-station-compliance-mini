@@ -5,6 +5,7 @@ import { BookOpen, Box, Building2, FileCheck2 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { computeShiftRecon, geometryCapacityL } from "@/lib/calc";
 import { verifyLedger } from "@/lib/ledger";
+import { isShiftSealed } from "@/lib/wetstockAudit";
 import { DemoButton } from "@/components/DemoVideo";
 import { FiveTriggerMonitorCard } from "@/components/FiveTriggerMonitorCard";
 import { HybridAiDiagnosticCard } from "@/components/HybridAiDiagnosticCard";
@@ -16,11 +17,11 @@ export default function DashboardPage() {
   const { t } = useT();
   const { settings, tanks, shifts, dips, ledger } = state;
 
-  const openShift = shifts.find((s) => s.status !== "CLOSED") ?? null;
+  const openShift = shifts.find((s) => !isShiftSealed(s)) ?? null;
   const recon = openShift
     ? computeShiftRecon(openShift, tanks, settings, shifts, dips)
     : null;
-  const integrity = verifyLedger(ledger);
+  const integrity = verifyLedger(ledger, shifts, settings.siteCode);
   const lastDip = (tankId: string) => [...dips].reverse().find((d) => d.tankId === tankId) ?? null;
 
   return (
@@ -145,7 +146,9 @@ export default function DashboardPage() {
           </Alert>
         ) : (
           <Alert tone="danger">
-            {t("ledgerBroken")} #{integrity.brokenAt}
+            {integrity.code === "SEAL_TAMPER_DETECTED"
+              ? `SEAL_TAMPER_DETECTED (${integrity.tamperedShiftIds.join(", ")}): ${integrity.details[0]?.reason ?? "Sealed shift payload hash mismatch"}`
+              : `${t("ledgerBroken")} #${integrity.brokenAt}`}
           </Alert>
         )}
       </Card>

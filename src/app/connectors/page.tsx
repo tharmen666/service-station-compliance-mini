@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Download, Upload, Send } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { appendLedger } from "@/lib/ledger";
+import { computeAtgPayloadFingerprint, mergeIngestedAtgImports } from "@/lib/integrationPayloads";
 import { IntegrationHubPanel } from "@/components/IntegrationHubPanel";
 import { SiteSetupBulkImportPanel } from "@/components/SiteSetupBulkImportPanel";
 import { fmt, Alert, Card, PageHeader, useT, FOOTER_TEXT } from "@/components/ui";
@@ -106,9 +107,51 @@ export default function ConnectorsPage() {
         );
       } else out.push({ tankId: c[idxT], closingL, date: c[idxD] });
     });
-    // Hard block: never show partial rows from a file that failed station or bounds checks
+    if (errs.length === 0 && out.length > 0) {
+      const fp = computeAtgPayloadFingerprint({
+        stationId: siteCode,
+        readings: out.map((r) => ({ tankId: r.tankId, closingL: r.closingL })),
+      });
+      const existingDup = (state.ingestedAtgImports ?? []).find((rec) => rec.fingerprint === fp);
+      if (existingDup) {
+        errs.push(
+          `DUPLICATE_ATG_IMPORT: This ATG CSV (${fp.slice(0, 12)}…) was already imported at ${existingDup.importedAt} (Ref: ${existingDup.reference}).`
+        );
+      } else {
+        const rec = {
+          fingerprint: fp,
+          siteCode: siteCode.toUpperCase(),
+          shiftId: "CSV-PREVIEW",
+          source: file.name || "Legacy ATG CSV",
+          importedAt: new Date().toISOString(),
+          reference: `ATG-${siteCode.toUpperCase()}-${fp.slice(0, 8).toUpperCase()}`,
+          readingCount: out.length,
+        };
+        mutate((s) => ({
+          ...s,
+          ingestedAtgImports: mergeIngestedAtgImports(s.ingestedAtgImports, [rec]),
+          ledger: appendLedger(
+            s.ledger,
+            s.settings.role,
+            "PAYLOAD_IMPORTED",
+            `Ingested legacy ATG CSV (${rec.reference})`,
+            { fingerprint: fp, reference: rec.reference, rows: out.length }
+          ),
+        }));
+      }
+    }
+    // Hard block: never show partial rows from a file that failed station, bounds, or duplicate checks
     setCsvErrors(errs);
-    setCsvRows(errs.some((e) => e.startsWith("STATION_ID_MISMATCH") || e.startsWith("INVALID_TANK_BOUNDS")) ? [] : out);
+    setCsvRows(
+      errs.some(
+        (e) =>
+          e.startsWith("STATION_ID_MISMATCH") ||
+          e.startsWith("INVALID_TANK_BOUNDS") ||
+          e.startsWith("DUPLICATE_ATG_IMPORT")
+      )
+        ? []
+        : out
+    );
   };
 
   const raiseTicket = async () => {

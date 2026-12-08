@@ -3,7 +3,7 @@ export type Role = "Attendant" | "Supervisor" | "Station Manager";
 export type Currency = "KES" | "TZS" | "GHS" | "ZAR" | "UGX" | "RWF";
 export type Country = "Kenya" | "Tanzania" | "Ghana" | "South Africa" | "Uganda" | "Rwanda";
 export type TenantTheme = "neutral" | "petropal";
-export type ShiftStatus = "OPEN" | "LOCKED" | "CLOSED";
+export type ShiftStatus = "OPEN" | "LOCKED" | "CLOSED" | "SEALED" | "APPROVED";
 export type DipstickType = "wooden" | "aluminium";
 export type GaugingMode = "MANUAL" | "HYBRID" | "ATG";
 export type OhsChecklistStatus = "OK" | "NOT_OK" | "NA";
@@ -70,8 +70,17 @@ export interface NozzleMeter {
   close: number;
 }
 
+export interface ShiftSealMetadata {
+  stationId: string;
+  sealRef: string;
+  approvedBy: string;
+  sealedAt: string;
+  payloadHash: string;
+}
+
 export interface Shift {
   id: string;
+  stationId?: string;
   openedAt: string;
   closedAt: string | null;
   status: ShiftStatus;
@@ -98,7 +107,57 @@ export interface Shift {
     assignedOwner?: string;
     followUpStatus?: InvestigationFollowUpStatus;
   } | null;
-  signOff: { name: string; supervisorId?: string; role: Role; ts: string; hash?: string } | null;
+  signOff: {
+    name: string;
+    supervisorId?: string;
+    role: Role;
+    ts: string;
+    hash?: string;
+    sealRef?: string;
+    payloadHash?: string;
+  } | null;
+  sealRef?: string;
+  sealedAt?: string | null;
+  payloadHash?: string;
+  seal?: ShiftSealMetadata | null;
+  appliedAdjustmentIds?: string[];
+  openingAdjustmentsL?: Record<string, number>;
+}
+
+export type PostSealAdjustmentStatus = "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+
+export interface PostSealAdjustment {
+  id: string;
+  siteCode: string;
+  originalShiftId: string;
+  originalClosingL: Record<string, number>;
+  proposedClosingL: Record<string, number>;
+  deltaL: Record<string, number>;
+  totalDeltaL: number;
+  reason: string;
+  sourceAtgHash: string;
+  status: PostSealAdjustmentStatus;
+  requestedByRole: Role;
+  requestedByName?: string;
+  requestedAt: string;
+  entryHash: string;
+  approvalRef?: string;
+  approvedBy?: string;
+  approvedById?: string;
+  approvedByRole?: Role;
+  approvedAt?: string;
+  approvalHash?: string;
+  appliedToShiftId?: string | null;
+}
+
+export interface IngestedAtgImportRecord {
+  fingerprint: string;
+  siteCode: string;
+  shiftId: string;
+  source: string;
+  importedAt: string;
+  reference: string;
+  readingCount: number;
 }
 
 export interface RecordedWaybillEntry {
@@ -182,6 +241,8 @@ export interface SiteOperationalData {
   ohsChecklistMarks: Record<string, Record<string, OhsChecklistStatus>>;
   recordedWaybills?: RecordedWaybillEntry[];
   varianceInvestigations?: VarianceAuditRecord[];
+  postSealAdjustments?: PostSealAdjustment[];
+  ingestedAtgImports?: IngestedAtgImportRecord[];
 }
 
 export interface Settings {
@@ -222,4 +283,6 @@ export interface AppState {
   ohsChecklistMarks: Record<string, Record<string, OhsChecklistStatus>>;
   recordedWaybills: RecordedWaybillEntry[];
   varianceInvestigations: VarianceAuditRecord[];
+  postSealAdjustments: PostSealAdjustment[];
+  ingestedAtgImports: IngestedAtgImportRecord[];
 }

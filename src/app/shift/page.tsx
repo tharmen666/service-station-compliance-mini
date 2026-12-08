@@ -21,7 +21,11 @@ import { useGovernance } from "@/lib/governance/governance-store";
 import { MIN_REVIEW_DWELL_MS } from "@/lib/governance/human-vigilance";
 import {
   computeShiftRecon,
+  maxCm,
+  maxDipMm,
   safeLitresFromCm,
+  safeLitresFromMm,
+  validateManualTankReading,
   validateTankReadingBounds,
   type ShiftRecon,
 } from "@/lib/calc";
@@ -30,12 +34,17 @@ import {
   buildSampleAtgJson,
   buildSamplePosJson,
   buildSimulatedAtgPatch,
+  mergeIngestedAtgImports,
   mergeShiftImportPatch,
   parseInboundPayload,
 } from "@/lib/integrationPayloads";
 import {
+  applyApprovedAdjustmentsToNewShift,
+  approvePostSealAdjustment,
   closeShiftHandover,
+  createPostSealAdjustment,
   createRecordedWaybillEntry,
+  isShiftSealed,
   mergeRecordedWaybills,
   resolveVarianceInvestigation,
   shiftHasOpenVariance,
@@ -51,6 +60,7 @@ import type {
   DipstickType,
   GaugingMode,
   InvestigationCause,
+  PostSealAdjustment,
   Role,
   Shift,
   Tank,
@@ -113,8 +123,8 @@ export default function ShiftPage() {
   const [step, setStep] = useState<StepId>(1);
   const [step2Error, setStep2Error] = useState<string | null>(null);
 
-  const current = shifts.find((s) => s.status !== "CLOSED") ?? null;
-  const lastClosed = [...shifts].reverse().find((s) => s.status === "CLOSED") ?? null;
+  const current = shifts.find((s) => !isShiftSealed(s)) ?? null;
+  const lastClosed = [...shifts].reverse().find((s) => isShiftSealed(s)) ?? null;
 
   const openNewShift = () => {
     const last = lastClosed;
@@ -123,8 +133,9 @@ export default function ShiftPage() {
     const meters = last
       ? last.meters.map((m) => ({ ...m, open: m.close, close: m.close }))
       : nozzles.map((n) => ({ ...n, open: n.open, close: n.open }));
-    const shift: Shift = {
+    const baseShift: Shift = {
       id: `S-${Date.now().toString(36).toUpperCase()}`,
+      stationId: settings.siteCode,
       openedAt: new Date().toISOString(),
       closedAt: null,
       status: "OPEN",
@@ -143,23 +154,43 @@ export default function ShiftPage() {
     };
     setStep(1);
     setStep2Error(null);
-    mutate((s) => ({
-      ...s,
-      shifts: [...s.shifts, shift],
-      ledger: appendLedger(s.ledger, role, "SHIFT_OPENED", `Shift ${shift.id} opened`, {
-        shiftId: shift.id,
-        openingL,
-      }),
-    }));
+    mutate((s) => {
+      const applied = applyApprovedAdjustmentsToNewShift(
+        baseShift,
+        s.postSealAdjustments ?? [],
+        last?.id ?? null,
+        s.tanks
+      );
+      return {
+        ...s,
+        shifts: [...s.shifts, applied.shift],
+        postSealAdjustments: applied.updatedAdjustments,
+        ledger: appendLedger(s.ledger, role, "SHIFT_OPENED", `Shift ${applied.shift.id} opened`, {
+          shiftId: applied.shift.id,
+          openingL: applied.shift.openingL,
+          appliedAdjustmentIds: applied.shift.appliedAdjustmentIds,
+        }),
+      };
+    });
   };
 
   const currentId = current?.id ?? null;
   const patch = (fn: (sh: Shift) => Shift) => {
     if (!currentId) return;
-    mutate((s) => ({ ...s, shifts: s.shifts.map((x) => (x.id === currentId ? fn(x) : x)) }));
+    mutate((s) => ({
+      ...s,
+      shifts: s.shifts.map((x) => {
+        if (x.id !== currentId || isShiftSealed(x)) return x;
+        return fn(x);
+      }),
+    }));
   };
 
   if (!current) {
+    const latestInv = lastClosed
+      ? (state.varianceInvestigations ?? []).find((r) => r.shiftId === lastClosed.id)
+      : undefined;
+    const lastFollowUp = latestInv?.followUpStatus ?? lastClosed?.investigation?.followUpStatus;
     return (
       <div className="space-y-4">
         <PageHeader
@@ -168,12 +199,12 @@ export default function ShiftPage() {
         />
 
         {lastClosed?.signOff ? (
-          <Alert tone={lastClosed.investigation?.followUpStatus === "OPEN_INVESTIGATION" ? "warn" : "ok"}>
+          <Alert tone={lastFollowUp === "OPEN_INVESTIGATION" ? "warn" : "ok"}>
             <p className="font-extrabold">
               Latest Closed Shift: {lastClosed.id} — Handover signed by {lastClosed.signOff.name}
               {lastClosed.signOff.supervisorId ? ` (${lastClosed.signOff.supervisorId})` : ""}
             </p>
-            {lastClosed.investigation?.followUpStatus === "OPEN_INVESTIGATION" ? (
+            {lastFollowUp === "OPEN_INVESTIGATION" ? (
               <p className="mt-1 text-sm font-bold text-amber-200">
                 Variance still under investigation (VARIANCE_OPEN_INVESTIGATION) — supervisor sign-off pending below.
               </p>
@@ -192,6 +223,8 @@ export default function ShiftPage() {
         </button>
 
         <VarianceResolutionQueue />
+
+        <PostSealAdjustmentsCard />
 
         <IntegrationHubPanel compact />
       </div>
@@ -226,7 +259,9 @@ export default function ShiftPage() {
     const simPatch = buildSimulatedAtgPatch(tanks, current, scenario);
     mutate((s) => ({
       ...s,
-      shifts: s.shifts.map((x) => (x.id === current.id ? mergeShiftImportPatch(x, simPatch) : x)),
+      shifts: s.shifts.map((x) =>
+        x.id === current.id && !isShiftSealed(x) ? mergeShiftImportPatch(x, simPatch) : x
+      ),
       ledger: appendLedger(
         s.ledger,
         role,
@@ -286,7 +321,7 @@ export default function ShiftPage() {
     mutate((s) => {
       const liveShift = s.shifts.find((x) => x.id === current.id) ?? current;
       // Guard against a double submit sealing the same shift twice.
-      if (liveShift.status === "CLOSED") return s;
+      if (isShiftSealed(liveShift)) return s;
       // Re-derive the reconciliation from live state so the sealed record matches what is stored.
       const liveRecon = computeShiftRecon(liveShift, s.tanks, s.settings, s.shifts, s.dips);
       const res = closeShiftHandover({
@@ -677,6 +712,8 @@ export default function ShiftPage() {
 
           <VarianceResolutionQueue />
 
+          <PostSealAdjustmentsCard />
+
           <div className="flex justify-start">
             <button type="button" className="btn-ghost w-full sm:w-auto" onClick={() => setStep(2)}>
               <ArrowLeft size={18} aria-hidden="true" />
@@ -724,9 +761,16 @@ function BoundedVolumeField({
         onChange={(e) => {
           const raw = e.target.value;
           setDraft(raw);
-          if (raw === "" || raw === "-") return;
+          if (raw === "" || raw === "-") {
+            setError(
+              raw === "-"
+                ? `INVALID_TANK_BOUNDS: ${tank.name} (${tank.id}) manual volume cannot be negative.`
+                : null
+            );
+            return;
+          }
           const v = Number(raw);
-          const check = validateTankReadingBounds(tank, field === "openingL" ? { openingL: v } : { atgL: v });
+          const check = validateManualTankReading(tank, { volumeL: v });
           if (!check.ok) {
             setError(check.errors[0]);
             return;
@@ -767,6 +811,7 @@ function ShiftImportBox({
     const res = parseInboundPayload(text, tanks, current, {
       expectedSiteCode: siteCode,
       recordedWaybills: state.recordedWaybills,
+      ingestedAtgImports: state.ingestedAtgImports,
     });
     if (!res.ok) {
       const errText = res.errors.join(" · ");
@@ -786,14 +831,25 @@ function ShiftImportBox({
     }
     mutate((s) => ({
       ...s,
-      shifts: s.shifts.map((x) => (x.id === current.id ? mergeShiftImportPatch(x, res.patch) : x)),
+      shifts: s.shifts.map((x) =>
+        x.id === current.id && !isShiftSealed(x) ? mergeShiftImportPatch(x, res.patch) : x
+      ),
       recordedWaybills: mergeRecordedWaybills(s.recordedWaybills, res.newWaybills),
+      ingestedAtgImports: mergeIngestedAtgImports(
+        s.ingestedAtgImports,
+        res.atgImportRecord ? [res.atgImportRecord] : []
+      ),
       ledger: appendLedger(
         s.ledger,
         s.settings.role,
         "PAYLOAD_IMPORTED",
         `Imported ${res.detectedMode} data into shift ${current.id} (order-independent merge)`,
-        { shiftId: current.id, detectedMode: res.detectedMode, summary: res.summary }
+        {
+          shiftId: current.id,
+          detectedMode: res.detectedMode,
+          summary: res.summary,
+          atgFingerprint: res.atgImportRecord?.fingerprint,
+        }
       ),
     }));
     onGuardrailError(null);
@@ -904,14 +960,33 @@ function DeliveriesCard({
   const noteVal = noteParsed !== null && Number.isFinite(noteParsed) ? noteParsed : null;
   const diffPct = noteVal && noteVal > 0 ? (Math.abs(gain - noteVal) / noteVal) * 100 : null;
 
+  const preBounds = selectedTank ? validateManualTankReading(selectedTank, { volumeL: pre }) : null;
+  const postBounds = selectedTank ? validateManualTankReading(selectedTank, { volumeL: post }) : null;
+  const liveDeliveryBoundsErr =
+    preBounds && !preBounds.ok
+      ? preBounds.errors[0]
+      : postBounds && !postBounds.ok
+        ? postBounds.errors[0]
+        : null;
+
   const add = () => {
     if (!selectedTank) return;
     const fail = (msg: string) => {
       setError(msg);
       onGuardrailError(msg);
     };
+    if (isShiftSealed(current)) {
+      fail(
+        `SHIFT_SEALED_IMMUTABLE: Shift ${current.id} is sealed and cannot accept new deliveries directly.`
+      );
+      return;
+    }
     if (!waybill.trim()) {
       fail("WAYBILL_REQUIRED: A waybill / delivery note number is required so each offload can only be applied once.");
+      return;
+    }
+    if (liveDeliveryBoundsErr) {
+      fail(liveDeliveryBoundsErr);
       return;
     }
     const bounds = validateTankReadingBounds(selectedTank, { preDropL: pre, postDropL: post });
@@ -968,7 +1043,11 @@ function DeliveriesCard({
     });
     mutate((s) => ({
       ...s,
-      shifts: s.shifts.map((x) => (x.id === current.id ? { ...x, deliveries: [...x.deliveries, d] } : x)),
+      shifts: s.shifts.map((x) =>
+        x.id === current.id && !isShiftSealed(x)
+          ? { ...x, deliveries: [...x.deliveries, d] }
+          : x
+      ),
       recordedWaybills: mergeRecordedWaybills(s.recordedWaybills, [entry]),
       ledger: appendLedger(
         s.ledger,
@@ -1034,13 +1113,19 @@ function DeliveriesCard({
             (&gt; ±{deliveryTolPct}%).
           </Alert>
         ) : null}
-        {error ? (
+        {error || liveDeliveryBoundsErr ? (
           <div data-testid="delivery-guardrail-error">
-            <Alert tone="danger">{error}</Alert>
+            <Alert tone="danger">{error ?? liveDeliveryBoundsErr}</Alert>
           </div>
         ) : null}
 
-        <button type="button" className="btn-ghost w-full" data-testid="add-delivery-btn" onClick={add}>
+        <button
+          type="button"
+          className="btn-ghost w-full"
+          data-testid="add-delivery-btn"
+          disabled={Boolean(liveDeliveryBoundsErr)}
+          onClick={add}
+        >
           <Plus size={20} aria-hidden="true" />
           {t("addDelivery")}
         </button>
@@ -1064,27 +1149,54 @@ function ClosingDipRow({
 }) {
   const { t } = useT();
   const { mutate, state } = useStore();
+  const [unit, setUnit] = useState<"cm" | "mm" | "litres">("cm");
   const [cm, setCm] = useState<number>(0);
+  const [mm, setMm] = useState<number>(0);
+  const [manualVolumeL, setManualVolumeL] = useState<number>(0);
   const [atg, setAtg] = useState<string>("");
   const [waterMm, setWaterMm] = useState<number>(shift.waterMm?.[tank.id] ?? 0);
   const [dipstickType, setDipstickType] = useState<DipstickType>("wooden");
-  const dip = safeLitresFromCm(tank, cm);
-  const litres = dip.ok ? dip.litres : 0;
+
+  const dip =
+    unit === "cm"
+      ? safeLitresFromCm(tank, cm)
+      : unit === "mm"
+        ? safeLitresFromMm(tank, mm)
+        : null;
+  const manualBounds =
+    unit === "cm"
+      ? validateManualTankReading(tank, { dipCm: cm })
+      : unit === "mm"
+        ? validateManualTankReading(tank, { dipMm: mm })
+        : validateManualTankReading(tank, { volumeL: manualVolumeL });
+  const litres =
+    unit === "litres"
+      ? manualBounds.ok
+        ? Math.round(manualVolumeL * 10) / 10
+        : 0
+      : dip && dip.ok
+        ? dip.litres
+        : 0;
+
   const atgParsed = atg === "" ? null : Number(atg);
   const atgNum = atgParsed !== null && Number.isFinite(atgParsed) ? atgParsed : null;
-  const atgCheck = atgNum === null ? null : validateTankReadingBounds(tank, { atgL: atgNum });
-  const waterCheck = validateTankReadingBounds(tank, { waterMm });
-  const error = !dip.ok
-    ? dip.error
-    : atgCheck && !atgCheck.ok
-      ? atgCheck.errors[0]
-      : !waterCheck.ok
-        ? waterCheck.errors[0]
-        : null;
-  const locked = typeof shift.closingL[tank.id] === "number";
+  const atgCheck = atgNum === null ? null : validateManualTankReading(tank, { volumeL: atgNum });
+  const waterCheck = validateManualTankReading(tank, { waterMm });
+  const error = !manualBounds.ok
+    ? manualBounds.errors[0]
+    : dip && !dip.ok
+      ? dip.error
+      : atgCheck && !atgCheck.ok
+        ? atgCheck.errors[0]
+        : !waterCheck.ok
+          ? waterCheck.errors[0]
+          : null;
+  const locked = typeof shift.closingL[tank.id] === "number" || isShiftSealed(shift);
 
   const lock = () => {
     if (error || locked) return;
+    const effectiveCm =
+      unit === "cm" ? cm : unit === "mm" ? Math.round((mm / 10) * 100) / 100 : 0;
     onLock(litres, atgNum, waterMm);
     mutate((s) => ({
       ...s,
@@ -1094,7 +1206,7 @@ function ClosingDipRow({
           id: `D-${Date.now()}`,
           ts: new Date().toISOString(),
           tankId: tank.id,
-          cm,
+          cm: effectiveCm,
           litres,
           waterCm: waterMm > 0 ? Math.round((waterMm / 10) * 100) / 100 : 0,
           waterLitres: null,
@@ -1107,8 +1219,14 @@ function ClosingDipRow({
         s.ledger,
         state.settings.role,
         "DIP_RECORDED",
-        `${tank.name} closing ${cm} cm = ${litres} L | water ${waterMm} mm [${dipstickType}]`,
-        { tankId: tank.id, cm, litres, waterMm, dipstickType, shiftId: shift.id }
+        `${tank.name} closing ${
+          unit === "litres"
+            ? `${litres} L (manual)`
+            : unit === "mm"
+              ? `${mm} mm = ${litres} L`
+              : `${cm} cm = ${litres} L`
+        } | water ${waterMm} mm [${dipstickType}]`,
+        { tankId: tank.id, cm: effectiveCm, litres, waterMm, dipstickType, shiftId: shift.id }
       ),
     }));
   };
@@ -1119,7 +1237,11 @@ function ClosingDipRow({
         <p className="min-w-0 font-extrabold text-ink">
           {tank.name} · {t("closingL")}:{" "}
           <span className="font-mono text-emerald-300">
-            {locked ? `${fmt(shift.closingL[tank.id])} L ✓` : dip.ok ? `${fmt(litres)} L` : "—"}
+            {locked
+              ? `${fmt(shift.closingL[tank.id])} L ✓`
+              : !error
+                ? `${fmt(litres)} L`
+                : "—"}
           </span>
         </p>
         {waterMm > waterThresholdMm ? <span className="badge-locked">WATER INGRESS {waterMm} MM</span> : null}
@@ -1127,20 +1249,74 @@ function ClosingDipRow({
 
       <DipstickField value={dipstickType} onChange={setDipstickType} disabled={locked} />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <label className="block">
-          <span className="label">Closing dip (cm)</span>
-          <input
-            className="field"
-            type="number"
-            inputMode="decimal"
-            step="0.1"
-            data-testid={`closing-dip-input-${tank.id}`}
+      <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={`Closing input unit for ${tank.name}`}>
+        {(
+          [
+            { id: "cm" as const, label: "Dip (cm)" },
+            { id: "mm" as const, label: "Dip (mm)" },
+            { id: "litres" as const, label: "Volume (L)" },
+          ]
+        ).map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
             disabled={locked}
-            value={cm}
-            onChange={(e) => setCm(e.target.value === "" ? 0 : Number(e.target.value))}
-          />
-        </label>
+            onClick={() => setUnit(opt.id)}
+            className={`rounded-lg border px-2 py-1.5 text-xs font-extrabold transition-colors ${
+              unit === opt.id
+                ? "border-amber-400 bg-amber-500 text-slate-950"
+                : "border-slate-700 bg-slate-950 text-slate-200 hover:border-slate-500"
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {unit === "cm" ? (
+          <label className="block">
+            <span className="label">Closing dip (cm · max {maxCm(tank)})</span>
+            <input
+              className={`field ${error ? "border-red-500" : ""}`}
+              type="number"
+              inputMode="decimal"
+              step="0.1"
+              data-testid={`closing-dip-input-${tank.id}`}
+              disabled={locked}
+              value={cm}
+              onChange={(e) => setCm(e.target.value === "" ? 0 : Number(e.target.value))}
+            />
+          </label>
+        ) : unit === "mm" ? (
+          <label className="block">
+            <span className="label">Closing dip (mm · max {maxDipMm(tank)})</span>
+            <input
+              className={`field ${error ? "border-red-500" : ""}`}
+              type="number"
+              inputMode="decimal"
+              step="1"
+              data-testid={`closing-dip-mm-input-${tank.id}`}
+              disabled={locked}
+              value={mm}
+              onChange={(e) => setMm(e.target.value === "" ? 0 : Number(e.target.value))}
+            />
+          </label>
+        ) : (
+          <label className="block">
+            <span className="label">Closing volume (L · max {fmt(tank.capacityL, 0)})</span>
+            <input
+              className={`field ${error ? "border-red-500" : ""}`}
+              type="number"
+              inputMode="decimal"
+              step="1"
+              data-testid={`closing-volume-input-${tank.id}`}
+              disabled={locked}
+              value={manualVolumeL}
+              onChange={(e) => setManualVolumeL(e.target.value === "" ? 0 : Number(e.target.value))}
+            />
+          </label>
+        )}
         <NumberField
           label={t("waterMm")}
           value={waterMm}
@@ -1151,7 +1327,7 @@ function ClosingDipRow({
             // A locked dip is part of the audit trail — never patch it afterwards.
             if (locked) return;
             setWaterMm(v);
-            if (Number.isFinite(v) && v >= 0) onWaterChange(v);
+            if (Number.isFinite(v) && v >= 0 && v <= maxDipMm(tank)) onWaterChange(v);
           }}
         />
         <NumberField
@@ -1643,11 +1819,6 @@ function VarianceResolutionQueue() {
         varianceInvestigations: (s.varianceInvestigations ?? []).map((r) =>
           r.id === live.id ? res.resolvedRecord : r
         ),
-        shifts: s.shifts.map((sh) =>
-          sh.id === live.shiftId && sh.investigation
-            ? { ...sh, investigation: { ...sh.investigation, followUpStatus: "RESOLVED" as const } }
-            : sh
-        ),
       };
     });
     setMsg({ ok: true, text: `VARIANCE_RESOLVED recorded for shift ${selected.shiftId}.` });
@@ -1774,6 +1945,298 @@ function VarianceResolutionQueue() {
               <p key={r.id} className="break-words text-xs text-slate-300">
                 {r.shiftId} · VARIANCE_RESOLVED by {r.resolvedBySupervisor} ({r.resolvedSupervisorId}) ·{" "}
                 {r.resolutionRootCause}
+              </p>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+function PostSealAdjustmentsCard() {
+  const { state, mutate } = useStore();
+  const { tanks, shifts, settings } = state;
+  const role = settings.role;
+  const sealedShifts = [...shifts].reverse().filter((s) => isShiftSealed(s));
+  const openShift = shifts.find((s) => !isShiftSealed(s)) ?? null;
+  const adjustments = state.postSealAdjustments ?? [];
+  const pending = adjustments.filter((a) => a.status === "PENDING_APPROVAL");
+  const approved = adjustments.filter((a) => a.status === "APPROVED").slice(0, 4);
+
+  const [targetShiftId, setTargetShiftId] = useState<string>(sealedShifts[0]?.id ?? "");
+  const effectiveTarget = sealedShifts.find((s) => s.id === targetShiftId) ?? sealedShifts[0] ?? null;
+
+  const [proposedByTank, setProposedByTank] = useState<Record<string, string>>({});
+  const [reason, setReason] = useState("");
+  const [sourceAtgHash, setSourceAtgHash] = useState("");
+  const [createMsg, setCreateMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [supName, setSupName] = useState("");
+  const [supId, setSupId] = useState("");
+  const [approvalMsg, setApprovalMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  if (sealedShifts.length === 0 && adjustments.length === 0) return null;
+
+  const authorized = SIGN_ROLES.includes(role);
+
+  const submitAdjustment = () => {
+    if (!effectiveTarget) return;
+    setCreateMsg(null);
+    const proposedClosingL: Record<string, number> = {};
+    for (const tk of tanks) {
+      const raw = proposedByTank[tk.id];
+      if (raw !== undefined && raw.trim() !== "") {
+        const val = Number(raw);
+        const check = validateManualTankReading(tk, { volumeL: val });
+        if (!check.ok) {
+          setCreateMsg({ ok: false, text: check.errors[0] });
+          return;
+        }
+        proposedClosingL[tk.id] = val;
+      }
+    }
+    try {
+      const created = createPostSealAdjustment({
+        siteCode: settings.siteCode,
+        originalShift: effectiveTarget,
+        tanks,
+        proposedClosingL,
+        reason,
+        sourceAtgHash,
+        requestedByRole: role,
+        ledger: state.ledger,
+      });
+      mutate((s) => ({
+        ...s,
+        postSealAdjustments: [created.adjustment, ...(s.postSealAdjustments ?? [])],
+        ledger: created.nextLedger,
+      }));
+      setCreateMsg({
+        ok: true,
+        text: `Logged POST_SEAL_ADJUSTMENT ${created.adjustment.id} (PENDING_APPROVAL) — sealed shift ${effectiveTarget.id} remains 100% untouched.`,
+      });
+      setProposedByTank({});
+      setReason("");
+      setSourceAtgHash("");
+    } catch (err) {
+      setCreateMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "Failed to log post-seal adjustment.",
+      });
+    }
+  };
+
+  const approveAdjustment = (adj: PostSealAdjustment) => {
+    setApprovalMsg(null);
+    try {
+      // Pre-validate before mutating state
+      approvePostSealAdjustment({
+        adjustment: adj,
+        supervisorName: supName,
+        supervisorId: supId,
+        supervisorRole: role,
+        nextOpenShift: openShift,
+        tanks,
+        ledger: state.ledger,
+      });
+      mutate((s) => {
+        const liveAdj = (s.postSealAdjustments ?? []).find((a) => a.id === adj.id);
+        if (!liveAdj || liveAdj.status !== "PENDING_APPROVAL") return s;
+        const liveOpen = s.shifts.find((sh) => !isShiftSealed(sh)) ?? null;
+        const res = approvePostSealAdjustment({
+          adjustment: liveAdj,
+          supervisorName: supName,
+          supervisorId: supId,
+          supervisorRole: role,
+          nextOpenShift: liveOpen,
+          tanks: s.tanks,
+          ledger: s.ledger,
+        });
+        return {
+          ...s,
+          postSealAdjustments: (s.postSealAdjustments ?? []).map((a) =>
+            a.id === liveAdj.id ? res.approvedAdjustment : a
+          ),
+          shifts: res.updatedNextOpenShift
+            ? s.shifts.map((sh) =>
+                sh.id === res.updatedNextOpenShift!.id ? res.updatedNextOpenShift! : sh
+              )
+            : s.shifts,
+          ledger: res.nextLedger,
+        };
+      });
+      setApprovalMsg({
+        ok: true,
+        text: `APPROVE_ADJUSTMENT recorded for ${adj.id}. ${
+          openShift
+            ? `Delta applied to open shift ${openShift.id} opening reconciliation.`
+            : "Delta queued for next shift opening reconciliation."
+        }`,
+      });
+    } catch (err) {
+      setApprovalMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "Approval failed.",
+      });
+    }
+  };
+
+  return (
+    <Card title="Post-Seal Corrections & Approved Adjustments (Immutable Seal Preserved)">
+      <div className="space-y-4" data-testid="post-seal-adjustments-card">
+        <p className="text-xs text-slate-300">
+          Sealed shifts are cryptographically immutable. Late ATG readings or corrections are logged as separate{" "}
+          <span className="font-mono text-amber-300">POST_SEAL_ADJUSTMENT</span> entries in{" "}
+          <span className="font-mono">PENDING_APPROVAL</span> state and require separate supervisor approval before
+          carrying forward into the next open shift.
+        </p>
+
+        {effectiveTarget ? (
+          <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-3">
+            <label className="block">
+              <span className="label">Target Sealed Shift (Read-Only Reference)</span>
+              <select
+                className="field"
+                value={effectiveTarget.id}
+                onChange={(e) => setTargetShiftId(e.target.value)}
+              >
+                {sealedShifts.map((sh) => (
+                  <option key={sh.id} value={sh.id}>
+                    {sh.id} · {sh.status} · Closed {sh.closedAt ? new Date(sh.closedAt).toLocaleString() : "—"}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {tanks.map((tk) => {
+                const orig = effectiveTarget.closingL?.[tk.id] ?? effectiveTarget.atgL?.[tk.id] ?? 0;
+                const rawVal = proposedByTank[tk.id] ?? "";
+                const numVal = rawVal.trim() === "" ? null : Number(rawVal);
+                const check = numVal !== null ? validateManualTankReading(tk, { volumeL: numVal }) : null;
+                return (
+                  <label key={tk.id} className="block">
+                    <span className="label">
+                      {tk.name} (Sealed: {fmt(orig, 0)} L)
+                    </span>
+                    <input
+                      className={`field ${check && !check.ok ? "border-red-500" : ""}`}
+                      type="number"
+                      inputMode="decimal"
+                      placeholder={String(orig)}
+                      value={rawVal}
+                      onChange={(e) =>
+                        setProposedByTank((prev) => ({ ...prev, [tk.id]: e.target.value }))
+                      }
+                    />
+                    {check && !check.ok ? (
+                      <span className="mt-1 block text-xs font-bold text-red-300">{check.errors[0]}</span>
+                    ) : null}
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="block">
+                <span className="label">Correction Reason (mandatory)</span>
+                <input
+                  className="field"
+                  data-testid="post-seal-reason-input"
+                  placeholder="e.g. Delayed ATG probe sync after shift handover"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                />
+              </label>
+              <label className="block">
+                <span className="label">Source ATG Hash / Reference (optional)</span>
+                <input
+                  className="field font-mono"
+                  placeholder="Auto-computed if blank"
+                  value={sourceAtgHash}
+                  onChange={(e) => setSourceAtgHash(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <button
+              type="button"
+              className="btn-ghost w-full"
+              data-testid="create-post-seal-adj-btn"
+              onClick={submitAdjustment}
+            >
+              Log Separate POST_SEAL_ADJUSTMENT (PENDING_APPROVAL)
+            </button>
+            {createMsg ? <Alert tone={createMsg.ok ? "ok" : "danger"}>{createMsg.text}</Alert> : null}
+          </div>
+        ) : null}
+
+        {pending.length > 0 ? (
+          <div className="space-y-3 rounded-xl border border-amber-500/50 bg-amber-950/20 p-3">
+            <p className="text-xs font-extrabold uppercase tracking-wide text-amber-200">
+              Pending Post-Seal Adjustments ({pending.length})
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                className="field text-sm"
+                placeholder="Approving Supervisor Name"
+                value={supName}
+                onChange={(e) => setSupName(e.target.value)}
+              />
+              <input
+                className="field font-mono text-sm"
+                placeholder="Supervisor Badge ID"
+                value={supId}
+                onChange={(e) => setSupId(e.target.value)}
+              />
+            </div>
+            {pending.map((adj) => (
+              <div key={adj.id} className="space-y-2 rounded-xl border border-slate-700 bg-slate-950/70 p-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-amber-300">
+                    {adj.id} · Shift {adj.originalShiftId} · {adj.status}
+                  </span>
+                  <span className="font-mono text-slate-300">
+                    Delta: {adj.totalDeltaL >= 0 ? "+" : ""}
+                    {fmt(adj.totalDeltaL)} L
+                  </span>
+                </div>
+                <p className="text-slate-200">Reason: {adj.reason}</p>
+                <p className="font-mono text-[11px] text-slate-400">
+                  {Object.entries(adj.deltaL)
+                    .map(([k, d]) => `${k}: ${d >= 0 ? "+" : ""}${d} L`)
+                    .join(" · ")}{" "}
+                  · sourceAtgHash: {adj.sourceAtgHash.slice(0, 12)}…
+                </p>
+                <button
+                  type="button"
+                  className="btn-accent w-full text-xs"
+                  disabled={!authorized}
+                  onClick={() => approveAdjustment(adj)}
+                >
+                  <ShieldCheck size={16} aria-hidden="true" />
+                  APPROVE_ADJUSTMENT (Apply to Next Open Shift)
+                </button>
+              </div>
+            ))}
+            {!authorized ? (
+              <Alert tone="danger">Only a Supervisor or Station Manager can approve post-seal adjustments.</Alert>
+            ) : null}
+            {approvalMsg ? <Alert tone={approvalMsg.ok ? "ok" : "danger"}>{approvalMsg.text}</Alert> : null}
+          </div>
+        ) : null}
+
+        {approved.length > 0 ? (
+          <div className="space-y-1">
+            <p className="text-xs font-extrabold uppercase tracking-wide text-emerald-300">
+              Approved Post-Seal Adjustments
+            </p>
+            {approved.map((a) => (
+              <p key={a.id} className="break-words font-mono text-xs text-slate-300">
+                {a.id} · {a.approvalRef} · Shift {a.originalShiftId} ({a.totalDeltaL >= 0 ? "+" : ""}
+                {a.totalDeltaL} L) · Approved by {a.approvedBy} ({a.approvedById}) · Applied to{" "}
+                {a.appliedToShiftId ?? "Pending next shift"}
               </p>
             ))}
           </div>

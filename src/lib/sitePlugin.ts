@@ -1,6 +1,6 @@
 import type { SiteTemplateContext } from "@/data/genericOhsMasterTemplate";
 import { geometryLitres } from "./calc";
-import { sha256Hex } from "./sha256";
+import { isShiftSealed, sealShiftRecord } from "./shiftSeal";
 import { CURRENCY_BY_COUNTRY } from "./statutory";
 import type {
   Country,
@@ -472,8 +472,9 @@ export function buildSiteOperationalData(site: SiteProfile): SiteOperationalData
     return sum + Math.max(0, m.close - m.open) * p;
   }, 0);
 
-  const closedShift: Shift = {
+  const closedShiftBase: Shift = {
     id: `${site.siteCode}-S1`,
+    stationId: site.siteCode,
     openedAt: openedYesterdayIso,
     closedAt: yesterdayIso,
     status: "CLOSED",
@@ -491,12 +492,29 @@ export function buildSiteOperationalData(site: SiteProfile): SiteOperationalData
       card: Math.round(closedExpected * 0.08),
     },
     investigation: null,
+    signOff: null,
+  };
+  const s1Seal = sealShiftRecord({
+    stationId: site.siteCode,
+    shift: closedShiftBase,
+    sealRef: `SEAL-${site.siteCode}-S1`,
+    approvedBy: `${site.section162Manager} (${site.siteCode}-MGR)`,
+    sealedAt: yesterdayIso,
+  });
+  const closedShift: Shift = {
+    ...closedShiftBase,
+    sealRef: s1Seal.seal.sealRef,
+    sealedAt: s1Seal.seal.sealedAt,
+    payloadHash: s1Seal.payloadHash,
+    seal: s1Seal.seal,
     signOff: {
       name: site.section162Manager,
       supervisorId: `${site.siteCode}-MGR`,
       role: "Station Manager",
       ts: yesterdayIso,
-      hash: sha256Hex(`${site.siteCode}|S1|CLOSED`),
+      hash: s1Seal.payloadHash,
+      sealRef: s1Seal.seal.sealRef,
+      payloadHash: s1Seal.payloadHash,
     },
   };
 
@@ -555,6 +573,8 @@ export function buildSiteOperationalData(site: SiteProfile): SiteOperationalData
     ohsChecklistMarks: {},
     recordedWaybills: [],
     varianceInvestigations: [],
+    postSealAdjustments: [],
+    ingestedAtgImports: [],
   };
 }
 
@@ -573,7 +593,7 @@ export function syncOperationalDataToAssetCounts(
   });
 
   const shifts = data.shifts.map((sh) => {
-    if (sh.status === "CLOSED") return sh;
+    if (isShiftSealed(sh)) return sh;
     const nextOpeningL: Record<string, number> = {};
     const nextPrices: Record<string, number> = {};
     const nextWaterMm: Record<string, number> = {};

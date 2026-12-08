@@ -12,10 +12,16 @@ import {
   buildSampleCsv,
   buildSamplePosJson,
   buildWebhookPayload,
+  extractProposedAtgForAdjustment,
+  mergeIngestedAtgImports,
   mergeShiftImportPatch,
   parseInboundPayload,
 } from "@/lib/integrationPayloads";
-import { mergeRecordedWaybills } from "@/lib/wetstockAudit";
+import {
+  createPostSealAdjustment,
+  isShiftSealed,
+  mergeRecordedWaybills,
+} from "@/lib/wetstockAudit";
 import { Alert } from "@/components/ui";
 
 function downloadText(filename: string, content: string, mime: string) {
@@ -31,12 +37,19 @@ function downloadText(filename: string, content: string, mime: string) {
 export function IntegrationHubPanel({ compact = false }: { compact?: boolean }) {
   const { state, mutate } = useStore();
   const { settings, tanks, shifts, dips, ledger } = state;
-  const activeShift = shifts.find((s) => s.status !== "CLOSED") ?? shifts[shifts.length - 1] ?? null;
+  const activeShift = shifts.find((s) => !isShiftSealed(s)) ?? shifts[shifts.length - 1] ?? null;
+  const sealedTarget = isShiftSealed(activeShift);
 
   const [payloadInput, setPayloadInput] = useState<string>(() => buildSampleAtgJson(settings.siteCode));
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [showWebhookPreview, setShowWebhookPreview] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; lines: string[] } | null>(null);
+  const [postSealOffer, setPostSealOffer] = useState<{
+    shiftId: string;
+    proposedClosingL: Record<string, number>;
+    sourceAtgHash: string;
+  } | null>(null);
+  const [postSealReason, setPostSealReason] = useState("");
 
   if (!activeShift) {
     return (
@@ -70,12 +83,24 @@ export function IntegrationHubPanel({ compact = false }: { compact?: boolean }) 
   };
 
   const applyPayload = (raw: string) => {
+    setPostSealOffer(null);
     const res = parseInboundPayload(raw, tanks, activeShift, {
       expectedSiteCode: settings.siteCode,
       recordedWaybills: state.recordedWaybills,
+      ingestedAtgImports: state.ingestedAtgImports,
     });
     if (!res.ok) {
       setImportFeedback({ ok: false, lines: res.errors });
+      if (res.code === "SHIFT_SEALED_IMMUTABLE") {
+        const extracted = extractProposedAtgForAdjustment(raw, tanks, settings.siteCode);
+        if (extracted.ok) {
+          setPostSealOffer({
+            shiftId: activeShift.id,
+            proposedClosingL: extracted.proposedClosingL,
+            sourceAtgHash: extracted.sourceAtgHash,
+          });
+        }
+      }
       mutate((s) => ({
         ...s,
         ledger: appendLedger(
@@ -89,43 +114,96 @@ export function IntegrationHubPanel({ compact = false }: { compact?: boolean }) 
       return;
     }
     mutate((s) => {
+      const liveTarget = s.shifts.find((x) => x.id === activeShift.id);
+      if (!liveTarget || isShiftSealed(liveTarget)) return s;
       const nextWaybills = mergeRecordedWaybills(s.recordedWaybills, res.newWaybills);
+      const nextAtgImports = mergeIngestedAtgImports(
+        s.ingestedAtgImports,
+        res.atgImportRecord ? [res.atgImportRecord] : []
+      );
       const nextShifts = s.shifts.map((x) =>
-        x.id === activeShift.id ? mergeShiftImportPatch(x, res.patch) : x
+        x.id === activeShift.id && !isShiftSealed(x) ? mergeShiftImportPatch(x, res.patch) : x
       );
       return {
-      ...s,
-      shifts: nextShifts,
-      recordedWaybills: nextWaybills,
-      siteDataById: {
-        ...s.siteDataById,
-        [s.activeSiteId]: {
-          ...(s.siteDataById[s.activeSiteId] ?? {
-            tanks: s.tanks,
-            nozzles: s.nozzles,
-            dips: s.dips,
-            tickets: s.tickets,
-            completedDrills: s.completedDrills,
-            trainingSignoffs: s.trainingSignoffs,
-            ohsChecklistMarks: s.ohsChecklistMarks,
-          }),
-          shifts: nextShifts,
-          recordedWaybills: nextWaybills,
+        ...s,
+        shifts: nextShifts,
+        recordedWaybills: nextWaybills,
+        ingestedAtgImports: nextAtgImports,
+        siteDataById: {
+          ...s.siteDataById,
+          [s.activeSiteId]: {
+            ...(s.siteDataById[s.activeSiteId] ?? {
+              tanks: s.tanks,
+              nozzles: s.nozzles,
+              dips: s.dips,
+              tickets: s.tickets,
+              completedDrills: s.completedDrills,
+              trainingSignoffs: s.trainingSignoffs,
+              ohsChecklistMarks: s.ohsChecklistMarks,
+            }),
+            shifts: nextShifts,
+            recordedWaybills: nextWaybills,
+            ingestedAtgImports: nextAtgImports,
+          },
         },
-      },
-      ledger: appendLedger(
-        s.ledger,
-        s.settings.role,
-        "PAYLOAD_IMPORTED",
-        `Ingested ${res.detectedMode} payload into shift ${activeShift.id} (${res.summary.length} field updates)`,
-        { shiftId: activeShift.id, detectedMode: res.detectedMode, summary: res.summary }
-      ),
+        ledger: appendLedger(
+          s.ledger,
+          s.settings.role,
+          "PAYLOAD_IMPORTED",
+          `Ingested ${res.detectedMode} payload into shift ${activeShift.id} (${res.summary.length} field updates)`,
+          {
+            shiftId: activeShift.id,
+            detectedMode: res.detectedMode,
+            summary: res.summary,
+            atgFingerprint: res.atgImportRecord?.fingerprint,
+          }
+        ),
       };
     });
     setImportFeedback({
       ok: true,
-      lines: [`Applied in ${res.detectedMode} mode: ${res.summary.join(" · ")}`],
+      lines: [
+        `Applied in ${res.detectedMode} mode: ${res.summary.join(" · ")}${
+          res.atgImportRecord ? ` (Ref: ${res.atgImportRecord.reference})` : ""
+        }`,
+      ],
     });
+  };
+
+  const submitPostSealAdjustment = () => {
+    if (!postSealOffer) return;
+    try {
+      const target = shifts.find((x) => x.id === postSealOffer.shiftId);
+      if (!target) return;
+      const created = createPostSealAdjustment({
+        siteCode: settings.siteCode,
+        originalShift: target,
+        tanks,
+        proposedClosingL: postSealOffer.proposedClosingL,
+        reason: postSealReason,
+        sourceAtgHash: postSealOffer.sourceAtgHash,
+        requestedByRole: settings.role,
+        ledger,
+      });
+      mutate((s) => ({
+        ...s,
+        postSealAdjustments: [created.adjustment, ...(s.postSealAdjustments ?? [])],
+        ledger: created.nextLedger,
+      }));
+      setImportFeedback({
+        ok: true,
+        lines: [
+          `Logged separate POST_SEAL_ADJUSTMENT (${created.adjustment.id}) in PENDING_APPROVAL state for sealed shift ${postSealOffer.shiftId}. Original sealed shift remains untouched.`,
+        ],
+      });
+      setPostSealOffer(null);
+      setPostSealReason("");
+    } catch (err) {
+      setImportFeedback({
+        ok: false,
+        lines: [err instanceof Error ? err.message : "Failed to log post-seal adjustment."],
+      });
+    }
   };
 
   const handleFileUpload = async (file: File) => {
@@ -146,9 +224,16 @@ export function IntegrationHubPanel({ compact = false }: { compact?: boolean }) 
             Zero Rip-and-Replace: Plugs into existing POS, ATG, and ERP systems via CSV, JSON, or REST Webhooks.
           </p>
         </div>
-        <span className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-300">
-          Target: {activeShift.id} ({recon.gaugingMode})
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {sealedTarget ? (
+            <span className="rounded-lg border border-red-500/60 bg-red-950/70 px-2.5 py-1 font-mono text-xs font-extrabold text-red-200">
+              SEALED · IMMUTABLE
+            </span>
+          ) : null}
+          <span className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-300">
+            Target: {activeShift.id} ({recon.gaugingMode})
+          </span>
+        </div>
       </div>
 
       {/* One-Click Exports & Webhook */}
@@ -249,6 +334,35 @@ export function IntegrationHubPanel({ compact = false }: { compact?: boolean }) 
             <Alert tone={importFeedback.ok ? "ok" : "danger"}>
               {importFeedback.lines.join(" · ")}
             </Alert>
+          </div>
+        ) : null}
+
+        {postSealOffer ? (
+          <div className="mt-3 space-y-2 rounded-xl border border-amber-500/50 bg-amber-950/30 p-3">
+            <p className="text-xs font-extrabold uppercase tracking-wide text-amber-200">
+              Separate Post-Seal Adjustment Entry (Original Shift {postSealOffer.shiftId} Remains Untouched)
+            </p>
+            <p className="font-mono text-xs text-slate-300">
+              Proposed closing L:{" "}
+              {Object.entries(postSealOffer.proposedClosingL)
+                .map(([k, v]) => `${k}=${v.toLocaleString()} L`)
+                .join(" · ")}{" "}
+              · Source Hash: {postSealOffer.sourceAtgHash.slice(0, 12)}…
+            </p>
+            <input
+              className="field text-sm"
+              placeholder="Reason for late ATG correction (e.g. Late probe sync after handover seal)…"
+              value={postSealReason}
+              onChange={(e) => setPostSealReason(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn-accent w-full text-sm"
+              disabled={!postSealReason.trim()}
+              onClick={submitPostSealAdjustment}
+            >
+              Create Post-Seal Adjustment (PENDING_APPROVAL)
+            </button>
           </div>
         ) : null}
       </div>

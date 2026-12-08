@@ -68,7 +68,7 @@ export default function LedgerPage() {
         <button
           type="button"
           className="btn w-full"
-          onClick={() => setResult(verifyLedger(state.ledger))}
+          onClick={() => setResult(verifyLedger(state.ledger, state.shifts, state.settings.siteCode))}
         >
           <ShieldCheck size={20} aria-hidden="true" />
           {t("verify")}
@@ -82,12 +82,22 @@ export default function LedgerPage() {
       {result ? (
         result.ok ? (
           <Alert tone="ok">
-            {t("ledgerOk")} · {state.ledger.length} entries
+            {t("ledgerOk")} · {state.ledger.length} entries · All sealed shift payload hashes verified
           </Alert>
         ) : (
           <Alert tone="danger">
             <ShieldAlert size={20} aria-hidden="true" className="mr-1 inline" />
-            {t("ledgerBroken")} #{result.brokenAt}
+            {result.code === "SEAL_TAMPER_DETECTED" ? (
+              <span>
+                <strong>SEAL_TAMPER_DETECTED</strong> — Tampered sealed shift(s):{" "}
+                {result.tamperedShiftIds.join(", ") || "Unknown"}.{" "}
+                {result.details.map((d) => d.reason).join(" · ")}
+              </span>
+            ) : (
+              <span>
+                {t("ledgerBroken")} #{result.brokenAt}
+              </span>
+            )}
           </Alert>
         )
       ) : null}
@@ -98,12 +108,18 @@ export default function LedgerPage() {
           const followUp = extractFollowUp(e.payload);
           const isOpenInv = e.type === "VARIANCE_OPEN_INVESTIGATION";
           const isResolved = e.type === "VARIANCE_RESOLVED";
+          const isPostSeal = e.type === "POST_SEAL_ADJUSTMENT";
+          const isApproveAdj = e.type === "APPROVE_ADJUSTMENT";
           return (
             <li
               key={e.seq}
               data-testid="ledger-entry"
               className={`card p-3 ${
-                isOpenInv ? "border-amber-500/60" : isResolved ? "border-emerald-500/60" : ""
+                isOpenInv || isPostSeal
+                  ? "border-amber-500/60"
+                  : isResolved || isApproveAdj
+                    ? "border-emerald-500/60"
+                    : ""
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -132,6 +148,16 @@ export default function LedgerPage() {
                 {isResolved ? (
                   <span className="rounded-full border border-emerald-500/60 bg-emerald-950/60 px-2.5 py-0.5 text-xs font-extrabold uppercase text-emerald-200">
                     Supervisor Resolved
+                  </span>
+                ) : null}
+                {isPostSeal ? (
+                  <span className="rounded-full border border-amber-500/60 bg-amber-950/60 px-2.5 py-0.5 text-xs font-extrabold uppercase text-amber-200">
+                    Post-Seal Adjustment (Pending)
+                  </span>
+                ) : null}
+                {isApproveAdj ? (
+                  <span className="rounded-full border border-emerald-500/60 bg-emerald-950/60 px-2.5 py-0.5 text-xs font-extrabold uppercase text-emerald-200">
+                    Adjustment Approved
                   </span>
                 ) : null}
               </div>

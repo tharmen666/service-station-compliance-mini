@@ -5,9 +5,12 @@ import { AlertTriangle, Save } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   maxCm,
+  maxDipMm,
   parseChart,
   geometryCapacityL,
   safeLitresFromCm,
+  safeLitresFromMm,
+  validateManualTankReading,
   validateStrappingTable,
 } from "@/lib/calc";
 import { appendLedger } from "@/lib/ledger";
@@ -21,7 +24,10 @@ export default function TanksPage() {
   const [tankId, setTankId] = useState(tanks[0]?.id ?? "");
   const tank = tanks.find((x) => x.id === tankId) ?? tanks[0];
 
+  const [entryMode, setEntryMode] = useState<"cm" | "mm" | "litres">("cm");
   const [cm, setCm] = useState<number>(0);
+  const [mm, setMm] = useState<number>(0);
+  const [manualLitres, setManualLitres] = useState<number>(0);
   const [waterMm, setWaterMm] = useState<string>("");
   const [dipstickType, setDipstickType] = useState<DipstickType>("wooden");
   const [saved, setSaved] = useState<string | null>(null);
@@ -30,27 +36,59 @@ export default function TanksPage() {
   const waterMmNum = waterMm === "" ? null : Number(waterMm);
   const waterCmNum = waterMmNum !== null && Number.isFinite(waterMmNum) ? waterMmNum / 10 : null;
 
-  const dipResult = useMemo(() => (tank ? safeLitresFromCm(tank, cm) : null), [tank, cm]);
-  const litres = dipResult && dipResult.ok ? dipResult.litres : 0;
+  const dipResult = useMemo(() => {
+    if (!tank) return null;
+    if (entryMode === "cm") return safeLitresFromCm(tank, cm);
+    if (entryMode === "mm") return safeLitresFromMm(tank, mm);
+    return null;
+  }, [tank, entryMode, cm, mm]);
+
+  const manualBoundsCheck = useMemo(() => {
+    if (!tank) return null;
+    if (entryMode === "cm") return validateManualTankReading(tank, { dipCm: cm });
+    if (entryMode === "mm") return validateManualTankReading(tank, { dipMm: mm });
+    return validateManualTankReading(tank, { volumeL: manualLitres });
+  }, [tank, entryMode, cm, mm, manualLitres]);
+
+  const litres =
+    entryMode === "litres"
+      ? manualBoundsCheck?.ok
+        ? Math.round(manualLitres * 10) / 10
+        : 0
+      : dipResult && dipResult.ok
+        ? dipResult.litres
+        : 0;
   const waterResult = useMemo(
     () => (tank && waterCmNum !== null ? safeLitresFromCm(tank, waterCmNum) : null),
     [tank, waterCmNum]
   );
   const waterLitres = waterResult && waterResult.ok ? waterResult.litres : null;
-  const waterNegative = waterMmNum !== null && (!Number.isFinite(waterMmNum) || waterMmNum < 0);
+  const waterBoundsCheck = useMemo(
+    () => (tank && waterMmNum !== null ? validateManualTankReading(tank, { waterMm: waterMmNum }) : null),
+    [tank, waterMmNum]
+  );
+  const waterError = waterBoundsCheck && !waterBoundsCheck.ok ? waterBoundsCheck.errors[0] : null;
   const limit = tank ? maxCm(tank) : 0;
+  const limitMm = tank ? maxDipMm(tank) : 0;
   const strapCheck =
     tank && tank.calibration.mode === "table" ? validateStrappingTable(tank.calibration.points) : null;
-  const dipError = dipResult && !dipResult.ok ? dipResult.error : null;
-  const outOfRange = !tank || Boolean(dipError) || waterNegative || (strapCheck !== null && !strapCheck.ok);
+  const dipError =
+    manualBoundsCheck && !manualBoundsCheck.ok
+      ? manualBoundsCheck.errors[0]
+      : dipResult && !dipResult.ok
+        ? dipResult.error
+        : null;
+  const outOfRange = !tank || Boolean(dipError) || Boolean(waterError) || (strapCheck !== null && !strapCheck.ok);
 
   const recordDip = () => {
     if (!tank || outOfRange) return;
+    const effectiveCm =
+      entryMode === "cm" ? cm : entryMode === "mm" ? Math.round((mm / 10) * 100) / 100 : 0;
     const reading = {
       id: `D-${Date.now()}`,
       ts: new Date().toISOString(),
       tankId: tank.id,
-      cm,
+      cm: effectiveCm,
       litres,
       waterCm: waterCmNum,
       waterLitres,
@@ -65,7 +103,13 @@ export default function TanksPage() {
         s.ledger,
         settings.role,
         "DIP_RECORDED",
-        `${tank.name}: ${cm} cm = ${litres} L${waterMmNum ? ` | water ${waterMmNum} mm` : ""} [${dipstickType}]`,
+        `${tank.name}: ${
+          entryMode === "litres"
+            ? `${litres} L (manual volume)`
+            : entryMode === "mm"
+              ? `${mm} mm = ${litres} L`
+              : `${cm} cm = ${litres} L`
+        }${waterMmNum ? ` | water ${waterMmNum} mm` : ""} [${dipstickType}]`,
         reading
       ),
     }));
@@ -120,13 +164,54 @@ export default function TanksPage() {
 
           <DipstickField value={dipstickType} onChange={setDipstickType} />
 
-          <NumberField
-            label={t("dipCm")}
-            value={cm}
-            onChange={setCm}
-            step="0.1"
-            hint={`0 – ${limit} cm`}
-          />
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Manual reading unit">
+            {(
+              [
+                { id: "cm" as const, label: "Dipstick (cm)" },
+                { id: "mm" as const, label: "Dipstick (mm)" },
+                { id: "litres" as const, label: "Manual Volume (L)" },
+              ]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setEntryMode(opt.id)}
+                className={`rounded-xl border px-2.5 py-2 text-xs font-extrabold transition-colors ${
+                  entryMode === opt.id
+                    ? "border-amber-400 bg-amber-500 text-slate-950"
+                    : "border-slate-700 bg-slate-950/70 text-slate-200 hover:border-slate-500"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {entryMode === "cm" ? (
+            <NumberField
+              label={t("dipCm")}
+              value={cm}
+              onChange={setCm}
+              step="0.1"
+              hint={`0 – ${limit} cm (max ${fmt(tank?.capacityL ?? 0, 0)} L)`}
+            />
+          ) : entryMode === "mm" ? (
+            <NumberField
+              label="Dipstick reading (mm)"
+              value={mm}
+              onChange={setMm}
+              step="1"
+              hint={`0 – ${limitMm} mm (max ${fmt(tank?.capacityL ?? 0, 0)} L)`}
+            />
+          ) : (
+            <NumberField
+              label="Manual tank volume (L)"
+              value={manualLitres}
+              onChange={setManualLitres}
+              step="1"
+              hint={`0 – ${fmt(tank?.capacityL ?? 0, 0)} L`}
+            />
+          )}
           {dipError ? (
             <div data-testid="dip-bounds-error">
               <Alert tone="danger">{dipError}</Alert>
@@ -150,10 +235,8 @@ export default function TanksPage() {
             />
           </label>
 
-          {waterNegative ? (
-            <Alert tone="danger">
-              INVALID_TANK_BOUNDS: Water level cannot be negative ({waterMmNum} mm).
-            </Alert>
+          {waterError ? (
+            <Alert tone="danger">{waterError}</Alert>
           ) : null}
           {waterMmNum !== null && waterMmNum > waterThresholdMm ? (
             <Alert tone="danger">

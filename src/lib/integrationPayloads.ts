@@ -8,13 +8,19 @@ import type {
   ChartPoint,
   Delivery,
   GaugingMode,
+  IngestedAtgImportRecord,
   LedgerEntry,
   RecordedWaybillEntry,
   Settings,
   Shift,
   Tank,
 } from "./types";
-import { createRecordedWaybillEntry, validateWaybillUniqueness } from "./wetstockAudit";
+import {
+  assertShiftMutable,
+  createRecordedWaybillEntry,
+  guardShiftMutation,
+  validateWaybillUniqueness,
+} from "./wetstockAudit";
 
 function csvCell(v: string | number | null | undefined): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -251,9 +257,12 @@ export const SAMPLE_POS_JSON = buildSamplePosJson("KE-PILOT-01");
 export const SAMPLE_CSV = buildSampleCsv("KE-PILOT-01");
 
 export type GuardrailErrorCode =
+  | "SHIFT_SEALED_IMMUTABLE"
   | "STATION_ID_MISMATCH"
   | "DUPLICATE_WAYBILL"
   | "WAYBILL_REQUIRED"
+  | "DUPLICATE_ATG_IMPORT"
+  | "MANUAL_READING_EXCEEDS_CAPACITY"
   | "INVALID_TANK_BOUNDS"
   | "INVALID_STRAPPING_TABLE"
   | "INVALID_PAYLOAD";
@@ -264,6 +273,7 @@ export type ParsedPayloadResult =
       detectedMode: GaugingMode;
       patch: Partial<Shift>;
       newWaybills: RecordedWaybillEntry[];
+      atgImportRecord?: IngestedAtgImportRecord;
       summary: string[];
     }
   | {
@@ -275,7 +285,104 @@ export type ParsedPayloadResult =
 export interface ParseInboundOptions {
   expectedSiteCode?: string;
   recordedWaybills?: RecordedWaybillEntry[];
+  ingestedAtgImports?: IngestedAtgImportRecord[];
   requireStationIdForAtg?: boolean;
+}
+
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+export function computeAtgPayloadFingerprint(params: {
+  stationId: string;
+  readings: Array<{
+    tankId: string;
+    closingL?: number | null;
+    openingL?: number | null;
+    waterMm?: number | null;
+  }>;
+  capturedAt?: string | null;
+  rawFallback?: string;
+}): string {
+  const cleanSite = String(params.stationId || "DEFAULT").trim().toUpperCase();
+  const canonicalReadings = [...(params.readings ?? [])]
+    .map((r) => ({
+      tankId: String(r.tankId || "").trim().toUpperCase(),
+      closingL: typeof r.closingL === "number" && Number.isFinite(r.closingL) ? round1(r.closingL) : null,
+      openingL: typeof r.openingL === "number" && Number.isFinite(r.openingL) ? round1(r.openingL) : null,
+      waterMm: typeof r.waterMm === "number" && Number.isFinite(r.waterMm) ? round1(r.waterMm) : null,
+    }))
+    .filter((r) => r.tankId !== "")
+    .sort((a, b) => a.tankId.localeCompare(b.tankId));
+
+  if (canonicalReadings.length === 0 && params.rawFallback) {
+    return sha256Hex(`${cleanSite}::RAW::${params.rawFallback.trim()}`);
+  }
+
+  return sha256Hex(
+    JSON.stringify({
+      schema: "gear.atg.fingerprint.v1",
+      stationId: cleanSite,
+      capturedAt: params.capturedAt ? String(params.capturedAt).trim() : "",
+      readings: canonicalReadings,
+    })
+  );
+}
+
+export function mergeIngestedAtgImports(
+  existing: IngestedAtgImportRecord[] | undefined,
+  incoming: IngestedAtgImportRecord[]
+): IngestedAtgImportRecord[] {
+  const byFp = new Map<string, IngestedAtgImportRecord>();
+  for (const item of existing ?? []) {
+    if (item && item.fingerprint) byFp.set(item.fingerprint, item);
+  }
+  for (const item of incoming) {
+    if (item && item.fingerprint && !byFp.has(item.fingerprint)) {
+      byFp.set(item.fingerprint, item);
+    }
+  }
+  return Array.from(byFp.values());
+}
+
+export function extractProposedAtgForAdjustment(
+  rawText: string,
+  tanks: Tank[],
+  siteCode: string
+):
+  | { ok: true; proposedClosingL: Record<string, number>; sourceAtgHash: string }
+  | { ok: false; error: string } {
+  const trimmed = rawText.trim();
+  if (!trimmed) return { ok: false, error: "Empty payload." };
+  const dummyShift: Shift = {
+    id: "PREVIEW",
+    openedAt: new Date().toISOString(),
+    closedAt: null,
+    status: "OPEN",
+    gaugingMode: "ATG",
+    openingL: {},
+    deliveries: [],
+    meters: [],
+    closingL: {},
+    atgL: {},
+    prices: {},
+    cash: { cash: 0, mobileMoney: 0, card: 0 },
+    investigation: null,
+    signOff: null,
+  };
+  const parsed = parseInboundPayload(trimmed, tanks, dummyShift, {
+    expectedSiteCode: siteCode,
+  });
+  if (!parsed.ok) {
+    return { ok: false, error: parsed.errors[0] ?? "Could not parse ATG readings." };
+  }
+  const proposedClosingL = { ...(parsed.patch.atgL ?? parsed.patch.closingL ?? {}) };
+  if (Object.keys(proposedClosingL).length === 0) {
+    return { ok: false, error: "Payload contains no tank closing volumes for post-seal adjustment." };
+  }
+  return {
+    ok: true,
+    proposedClosingL,
+    sourceAtgHash: parsed.atgImportRecord?.fingerprint ?? sha256Hex(trimmed),
+  };
 }
 
 export function validateStationIdMatch(
@@ -321,6 +428,7 @@ function hasAnyNonZeroCash(c: Shift["cash"] | undefined): boolean {
  * ATG import (with zero sales/cash) to overwrite previously imported POS sales or cash tenders.
  */
 export function mergeShiftImportPatch(shift: Shift, patch: Partial<Shift>): Shift {
+  assertShiftMutable(shift, "merge import patch");
   const mergedPos: Record<string, number> = { ...(shift.posSalesL ?? {}) };
   if (patch.posSalesL) {
     for (const [tankId, val] of Object.entries(patch.posSalesL)) {
@@ -401,6 +509,15 @@ export function parseInboundPayload(
   shift: Shift,
   options: ParseInboundOptions = {}
 ): ParsedPayloadResult {
+  const sealedCheck = guardShiftMutation(shift, "import ATG/POS/delivery payload");
+  if (!sealedCheck.ok) {
+    return {
+      ok: false,
+      code: "SHIFT_SEALED_IMMUTABLE",
+      errors: [sealedCheck.error],
+    };
+  }
+
   const trimmed = rawText.trim();
   if (!trimmed) {
     return { ok: false, code: "INVALID_PAYLOAD", errors: ["Paste a JSON or CSV payload first."] };
@@ -408,6 +525,7 @@ export function parseInboundPayload(
 
   const expectedSite = options.expectedSiteCode?.trim() ?? "";
   const recordedWaybills = options.recordedWaybills ?? [];
+  const ingestedAtgImports = options.ingestedAtgImports ?? [];
 
   const nextOpeningL = { ...shift.openingL };
   const nextClosingL = { ...shift.closingL };
@@ -456,6 +574,12 @@ export function parseInboundPayload(
 
     let hasAtg = false;
     let hasPos = false;
+    const atgReadingsForFp: Array<{
+      tankId: string;
+      closingL?: number | null;
+      openingL?: number | null;
+      waterMm?: number | null;
+    }> = [];
 
     for (const item of readings) {
       if (!item || typeof item !== "object") continue;
@@ -526,6 +650,15 @@ export function parseInboundPayload(
         const mmNum = Number(waterMmRaw);
         nextWaterMm[tank.id] = Math.round(mmNum * 10) / 10;
         summary.push(`${tank.id} water: ${nextWaterMm[tank.id]} mm`);
+      }
+
+      if (volRaw !== undefined || openRaw !== undefined || waterMmRaw !== undefined) {
+        atgReadingsForFp.push({
+          tankId: tank.id,
+          closingL: volRaw !== undefined ? Number(volRaw) : null,
+          openingL: openRaw !== undefined ? Number(openRaw) : null,
+          waterMm: waterMmRaw !== undefined ? Math.round(Number(waterMmRaw) * 10) / 10 : null,
+        });
       }
 
       const posRaw = r.dispensedL ?? r.posSalesL ?? r.pos_sales_l;
@@ -683,10 +816,42 @@ export function parseInboundPayload(
         ? "HYBRID"
         : shift.gaugingMode ?? "MANUAL";
 
+    let atgImportRecord: IngestedAtgImportRecord | undefined;
+    if (hasAtg) {
+      const fpSite = (rootSiteStr || expectedSite || "DEFAULT").trim().toUpperCase();
+      const capturedAt = typeof root.capturedAt === "string" ? root.capturedAt : null;
+      const fingerprint = computeAtgPayloadFingerprint({
+        stationId: fpSite,
+        capturedAt,
+        readings: atgReadingsForFp,
+        rawFallback: trimmed,
+      });
+      const existingDup = ingestedAtgImports.find((rec) => rec.fingerprint === fingerprint);
+      if (existingDup) {
+        return {
+          ok: false,
+          code: "DUPLICATE_ATG_IMPORT",
+          errors: [
+            `DUPLICATE_ATG_IMPORT: This ATG file/payload (${fingerprint.slice(0, 12)}…) was already imported at ${existingDup.importedAt} (Ref: ${existingDup.reference}, Shift: ${existingDup.shiftId}). Duplicate ATG imports are blocked.`,
+          ],
+        };
+      }
+      atgImportRecord = {
+        fingerprint,
+        siteCode: fpSite,
+        shiftId: shift.id,
+        source: String(root.probeSchema ?? root.stationId ?? "Imported ATG JSON"),
+        importedAt: new Date().toISOString(),
+        reference: `ATG-${fpSite}-${fingerprint.slice(0, 8).toUpperCase()}`,
+        readingCount: atgReadingsForFp.length,
+      };
+    }
+
     return {
       ok: true,
       detectedMode,
       newWaybills,
+      atgImportRecord,
       patch: {
         gaugingMode: detectedMode,
         openingL: nextOpeningL,
@@ -755,12 +920,20 @@ export function parseInboundPayload(
   let hasAtg = false;
   let hasPos = false;
   let sawStationId = Boolean(commentSite);
+  const csvAtgReadingsForFp: Array<{
+    tankId: string;
+    closingL?: number | null;
+    openingL?: number | null;
+    waterMm?: number | null;
+  }> = [];
+  let csvSite = commentSite;
 
   for (let i = 1; i < lines.length; i++) {
     const cols = lines[i].split(",").map((c) => c.trim());
 
     if (idxSite >= 0 && cols[idxSite]) {
       sawStationId = true;
+      if (!csvSite) csvSite = cols[idxSite];
       const siteCheck = validateStationIdMatch(cols[idxSite], expectedSite);
       if (!siteCheck.ok) {
         return { ok: false, code: "STATION_ID_MISMATCH", errors: [siteCheck.error] };
@@ -802,6 +975,14 @@ export function parseInboundPayload(
     if (waterVal !== undefined) {
       nextWaterMm[tank.id] = Math.round(waterVal * 10) / 10;
       summary.push(`${tank.id} water: ${nextWaterMm[tank.id]} mm`);
+    }
+    if (closeVal !== undefined || openVal !== undefined || waterVal !== undefined) {
+      csvAtgReadingsForFp.push({
+        tankId: tank.id,
+        closingL: closeVal ?? null,
+        openingL: openVal ?? null,
+        waterMm: waterVal !== undefined ? Math.round(waterVal * 10) / 10 : null,
+      });
     }
     if (idxPos >= 0 && cols[idxPos] !== "") {
       const pos = Number(cols[idxPos]);
@@ -909,10 +1090,40 @@ export function parseInboundPayload(
       ? "HYBRID"
       : shift.gaugingMode ?? "MANUAL";
 
+  let atgImportRecord: IngestedAtgImportRecord | undefined;
+  if (hasAtg) {
+    const fpSite = (csvSite || expectedSite || "DEFAULT").trim().toUpperCase();
+    const fingerprint = computeAtgPayloadFingerprint({
+      stationId: fpSite,
+      readings: csvAtgReadingsForFp,
+      rawFallback: trimmed,
+    });
+    const existingDup = ingestedAtgImports.find((rec) => rec.fingerprint === fingerprint);
+    if (existingDup) {
+      return {
+        ok: false,
+        code: "DUPLICATE_ATG_IMPORT",
+        errors: [
+          `DUPLICATE_ATG_IMPORT: This ATG CSV file/payload (${fingerprint.slice(0, 12)}…) was already imported at ${existingDup.importedAt} (Ref: ${existingDup.reference}, Shift: ${existingDup.shiftId}). Duplicate ATG imports are blocked.`,
+        ],
+      };
+    }
+    atgImportRecord = {
+      fingerprint,
+      siteCode: fpSite,
+      shiftId: shift.id,
+      source: "Imported CSV Telemetry",
+      importedAt: new Date().toISOString(),
+      reference: `ATG-${fpSite}-${fingerprint.slice(0, 8).toUpperCase()}`,
+      readingCount: csvAtgReadingsForFp.length,
+    };
+  }
+
   return {
     ok: true,
     detectedMode,
     newWaybills,
+    atgImportRecord,
     patch: {
       gaugingMode: detectedMode,
       openingL: nextOpeningL,

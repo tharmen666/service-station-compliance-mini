@@ -1,5 +1,5 @@
 import { appendLedger } from "./ledger";
-import { sha256Hex } from "./sha256";
+import { sealShiftRecord } from "./shiftSeal";
 import { seedRecordedWaybillsFromShifts } from "./wetstockAudit";
 import type {
   AppState,
@@ -83,8 +83,9 @@ const twoDaysAgo = new Date(NOW.getTime() - 48 * 3600 * 1000);
 const yesterday = new Date(NOW.getTime() - 24 * 3600 * 1000);
 
 // Two days ago: closed and signed. Balanced within tolerance.
-const historicalShift1: Shift = {
+const historicalShift1Base: Shift = {
   id: "S-0001",
+  stationId: SETTINGS.siteCode,
   openedAt: iso(new Date(twoDaysAgo.getTime() - 8 * 3600 * 1000)),
   closedAt: iso(twoDaysAgo),
   status: "CLOSED",
@@ -103,18 +104,36 @@ const historicalShift1: Shift = {
   prices: { T1: 183, T2: 170, T3: 150 },
   cash: { cash: 910000, mobileMoney: 626700, card: 60000 },
   investigation: null,
+  signOff: null,
+};
+const seal1 = sealShiftRecord({
+  stationId: SETTINGS.siteCode,
+  shift: historicalShift1Base,
+  sealRef: `SEAL-${SETTINGS.siteCode}-S0001`,
+  approvedBy: "Shift Supervisor (SUP-014)",
+  sealedAt: iso(twoDaysAgo),
+});
+const historicalShift1: Shift = {
+  ...historicalShift1Base,
+  sealRef: seal1.seal.sealRef,
+  sealedAt: seal1.seal.sealedAt,
+  payloadHash: seal1.payloadHash,
+  seal: seal1.seal,
   signOff: {
     name: "Shift Supervisor (SUP-014)",
     supervisorId: "SUP-014",
     role: "Supervisor",
     ts: iso(twoDaysAgo),
-    hash: sha256Hex("S-0001|SUP-014|CLOSED"),
+    hash: seal1.payloadHash,
+    sealRef: seal1.seal.sealRef,
+    payloadHash: seal1.payloadHash,
   },
 };
 
 // Yesterday's shift: closed and signed. Variance within tolerance.
-const closedShift: Shift = {
+const closedShiftBase: Shift = {
   id: "S-0002",
+  stationId: SETTINGS.siteCode,
   openedAt: iso(new Date(yesterday.getTime() - 8 * 3600 * 1000)),
   closedAt: iso(yesterday),
   status: "CLOSED",
@@ -143,12 +162,29 @@ const closedShift: Shift = {
   prices: { T1: 183, T2: 170, T3: 150 },
   cash: { cash: 412000, mobileMoney: 318500, card: 27000 },
   investigation: null,
+  signOff: null,
+};
+const seal2 = sealShiftRecord({
+  stationId: SETTINGS.siteCode,
+  shift: closedShiftBase,
+  sealRef: `SEAL-${SETTINGS.siteCode}-S0002`,
+  approvedBy: "Shift Supervisor (SUP-014)",
+  sealedAt: iso(yesterday),
+});
+const closedShift: Shift = {
+  ...closedShiftBase,
+  sealRef: seal2.seal.sealRef,
+  sealedAt: seal2.seal.sealedAt,
+  payloadHash: seal2.payloadHash,
+  seal: seal2.seal,
   signOff: {
     name: "Shift Supervisor (SUP-014)",
     supervisorId: "SUP-014",
     role: "Supervisor",
     ts: iso(yesterday),
-    hash: sha256Hex("S-0002|SUP-014|CLOSED"),
+    hash: seal2.payloadHash,
+    sealRef: seal2.seal.sealRef,
+    payloadHash: seal2.payloadHash,
   },
 };
 
@@ -180,8 +216,22 @@ export function buildSampleState(): AppState {
     `${SETTINGS.stationName} (${SETTINGS.siteCode}) sample loaded`,
     { tanks: TANKS.length, siteCode: SETTINGS.siteCode }
   );
-  ledger = appendLedger(ledger, "Supervisor", "SHIFT_CLOSED", `Shift ${historicalShift1.id} closed and signed`, { shiftId: historicalShift1.id });
-  ledger = appendLedger(ledger, "Supervisor", "SHIFT_CLOSED", `Shift ${closedShift.id} closed and signed`, { shiftId: closedShift.id });
+  ledger = appendLedger(ledger, "Supervisor", "SHIFT_CLOSED", `Shift ${historicalShift1.id} closed and signed`, {
+    shiftId: historicalShift1.id,
+    stationId: SETTINGS.siteCode,
+    sealRef: seal1.seal.sealRef,
+    approvedBy: seal1.seal.approvedBy,
+    sealedAt: seal1.seal.sealedAt,
+    payloadHash: seal1.payloadHash,
+  });
+  ledger = appendLedger(ledger, "Supervisor", "SHIFT_CLOSED", `Shift ${closedShift.id} closed and signed`, {
+    shiftId: closedShift.id,
+    stationId: SETTINGS.siteCode,
+    sealRef: seal2.seal.sealRef,
+    approvedBy: seal2.seal.approvedBy,
+    sealedAt: seal2.seal.sealedAt,
+    payloadHash: seal2.payloadHash,
+  });
   ledger = appendLedger(ledger, "Attendant", "SHIFT_OPENED", `Shift ${openShift.id} opened`, { shiftId: openShift.id });
 
   const initialDips: AppState["dips"] = [
@@ -237,6 +287,8 @@ export function buildSampleState(): AppState {
     ohsChecklistMarks: {},
     recordedWaybills,
     varianceInvestigations: [],
+    postSealAdjustments: [],
+    ingestedAtgImports: [],
   };
 
   return {
@@ -258,5 +310,7 @@ export function buildSampleState(): AppState {
     ohsChecklistMarks: defaultSiteData.ohsChecklistMarks,
     recordedWaybills,
     varianceInvestigations: [],
+    postSealAdjustments: [],
+    ingestedAtgImports: [],
   };
 }
